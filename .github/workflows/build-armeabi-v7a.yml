@@ -1,0 +1,51 @@
+name: Build WebHTV 32-bit Leanback
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages
+        run: |
+          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
+
+      - name: Write local.properties
+        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Build 32-bit leanback debug APK
+        run: ./gradlew :app:assembleLeanbackArmeabi_v7aDebug --no-daemon
+
+      - name: Verify ABI
+        run: |
+          APK=app/build/outputs/apk/leanbackArmeabi_v7a/debug/app-leanback-armeabi_v7a-debug.apk
+          echo "=== native libs in APK ==="
+          unzip -l "$APK" | grep -E "lib/(armeabi-v7a|arm64-v8a)/" || true
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: webhtv-leanback-armeabi-v7a
+          path: app/build/outputs/apk/leanbackArmeabi_v7a/debug/app-leanback-armeabi_v7a-debug.apk
+          if-no-files-found: error
