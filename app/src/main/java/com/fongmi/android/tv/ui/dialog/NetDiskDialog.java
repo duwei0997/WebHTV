@@ -93,6 +93,19 @@ public final class NetDiskDialog {
     }
 
     /**
+     * 直接打开「新建网络存储」表单，供全屏网盘页的添加按钮调用。
+     *
+     * <p>与 {@link #showEdit} 同样只弹表单、不弹本面板的账号列表，
+     * 避免用户看到两层列表。保存成功后回调 {@code onSaved} 让全屏页刷新。
+     */
+    public static void showAdd(Context context, Runnable onSaved) {
+        NetDiskDialog panel = new NetDiskDialog(context, (url, name) -> {
+        });
+        panel.onSaved = onSaved;
+        panel.showEditForm(null);
+    }
+
+    /**
      * 直接打开某条存储的编辑表单。
      *
      * <p>给别的面板当入口用：{@link WebDavBackupDialog} 的账号列表需要能改一条已存的
