@@ -8,6 +8,7 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 
+import okhttp3.Credentials;
 import okhttp3.OkHttpClient;
 
 /**
@@ -25,6 +26,7 @@ public final class WebDavNetDiskClient implements NetDiskClient {
     private final NetDiskAccount account;
     private final Sardine sardine;
     private final OkHttpClient http;
+    private final String authorization;
 
     private String base;
 
@@ -34,6 +36,11 @@ public final class WebDavNetDiskClient implements NetDiskClient {
         this.sardine = new OkHttpSardine(http);
         if (!account.getUsername().isEmpty()) {
             sardine.setCredentials(account.getUsername(), account.getPassword());
+            // sardine 的凭据不会带进下面 open() 里那个独立的 OkHttp 请求，必须
+            // 自己生成 Basic 头，否则列目录/取长度成功、真正读视频流返回 401。
+            this.authorization = Credentials.basic(account.getUsername(), account.getPassword());
+        } else {
+            this.authorization = "";
         }
         this.base = buildBase();
     }
@@ -123,11 +130,11 @@ public final class WebDavNetDiskClient implements NetDiskClient {
     public InputStream open(String path, long start, long end) throws Exception {
         String url = fileUrl(path);
         String range = "bytes=" + start + "-" + end;
-        okhttp3.Request request = new okhttp3.Request.Builder()
+        okhttp3.Request.Builder builder = new okhttp3.Request.Builder()
                 .url(url)
-                .header("Range", range)
-                .get()
-                .build();
+                .header("Range", range);
+        if (!authorization.isEmpty()) builder.header("Authorization", authorization);
+        okhttp3.Request request = builder.get().build();
         okhttp3.Response response = http.newCall(request).execute();
         // 206 是我们想要的；部分服务端忽略 Range 直接回 200 全量，这时也能读，
         // 只是会多传字节——为了让播放器能 seek，这里必须把流对齐到 start。

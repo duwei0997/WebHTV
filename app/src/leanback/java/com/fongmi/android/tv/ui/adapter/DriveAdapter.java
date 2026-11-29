@@ -7,7 +7,7 @@ import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.fongmi.android.tv.R;
-import com.fongmi.android.tv.databinding.AdapterFileBinding;
+import com.fongmi.android.tv.databinding.AdapterDriveBinding;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -53,14 +53,19 @@ public class DriveAdapter extends RecyclerView.Adapter<DriveAdapter.ViewHolder> 
     @NonNull
     @Override
     public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        return new ViewHolder(AdapterFileBinding.inflate(LayoutInflater.from(parent.getContext()), parent, false));
+        return new ViewHolder(AdapterDriveBinding.inflate(LayoutInflater.from(parent.getContext()), parent, false));
     }
 
     @Override
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         Item item = items.get(position);
-        holder.binding.name.setText(item.directory ? "\uD83D\uDCC1 " + item.label : item.label);
+        // 文件夹图标由左侧 image 统一呈现，名字里不再拼 emoji，避免一大一小两个图标。
+        holder.binding.name.setText(item.label);
         holder.binding.image.setImageResource(item.directory ? R.drawable.ic_folder : R.drawable.ic_file);
+        // marquee 只在 view 处于 selected 状态才滚动。跟随遥控器焦点：
+        // 条目被选中时名字开始滚动、选走即停，符合 TV 上的操作预期。
+        holder.binding.name.setSelected(holder.itemView.hasFocus());
+        holder.itemView.setOnFocusChangeListener((v, hasFocus) -> holder.binding.name.setSelected(hasFocus));
         holder.binding.getRoot().setOnClickListener(v -> listener.onItemClick(item));
         holder.binding.getRoot().setOnLongClickListener(v -> listener.onItemLongClick(item));
     }
@@ -71,9 +76,9 @@ public class DriveAdapter extends RecyclerView.Adapter<DriveAdapter.ViewHolder> 
     }
 
     public static class ViewHolder extends RecyclerView.ViewHolder {
-        private final AdapterFileBinding binding;
+        private final AdapterDriveBinding binding;
 
-        ViewHolder(AdapterFileBinding binding) {
+        ViewHolder(AdapterDriveBinding binding) {
             super(binding.getRoot());
             this.binding = binding;
         }
