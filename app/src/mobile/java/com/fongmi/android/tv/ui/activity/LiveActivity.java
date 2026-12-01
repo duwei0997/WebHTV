@@ -881,6 +881,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
         mBinding.control.back.setVisibility(isLock() ? View.GONE : View.VISIBLE);
         mBinding.control.top.setVisibility(isLock() ? View.GONE : View.VISIBLE);
         mBinding.control.getRoot().setVisibility(View.VISIBLE);
+        PlayerSetting.applyControlAlpha(mBinding.control.getRoot());
         if (mOsd != null) mOsd.setControlsVisible(true);
         setR1Callback();
         hideInfo();

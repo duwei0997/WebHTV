@@ -29,7 +29,6 @@ import com.fongmi.android.tv.ui.dialog.DebugLogDialog;
 import com.fongmi.android.tv.ui.dialog.GitCloudDialog;
 import com.fongmi.android.tv.ui.dialog.LoginStateLearnDialog;
 import com.fongmi.android.tv.ui.dialog.ManagePageDialog;
-import com.fongmi.android.tv.ui.dialog.NetDiskDialog;
 import com.fongmi.android.tv.ui.dialog.OneKeySyncDialog;
 import com.fongmi.android.tv.ui.dialog.OfflineDownloadDialog;
 import com.fongmi.android.tv.ui.dialog.RemoteTrustDialog;
@@ -94,7 +93,7 @@ public class SettingEnhanceActivity extends BaseActivity {
         mBinding.managePage.setOnClickListener(view -> ManagePageDialog.show(this));
         mBinding.remoteTrust.setOnClickListener(view -> RemoteTrustDialog.show(this, this::setText));
         mBinding.gitCloud.setOnClickListener(view -> GitCloudDialog.show(this, this::setText));
-        mBinding.netDisk.setOnClickListener(view -> NetDiskDialog.show(this, (url, name) -> VideoActivity.start(this, url)));
+        mBinding.netDisk.setOnClickListener(view -> DriveActivity.start(this));
         mBinding.webdavBackup.setOnClickListener(view -> WebDavBackupDialog.show(this, this::setText));
         mBinding.offlineDownload.setOnClickListener(view -> OfflineDownloadDialog.show(this));
         mBinding.webDavServer.setOnClickListener(view -> WebDavServerDialog.show(this, this::setText));

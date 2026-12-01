@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.View;
+import android.widget.SeekBar;
 
 import androidx.viewbinding.ViewBinding;
 
@@ -96,6 +97,8 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         mBinding.kernelText.setText((kernel = ResUtil.getStringArray(R.array.select_player_kernel))[PlayerSetting.getPlayer()]);
         mBinding.scaleText.setText((scale = ResUtil.getStringArray(R.array.select_scale))[PlayerSetting.getScale()]);
         mBinding.seekStepText.setText((seekStep = ResUtil.getStringArray(R.array.select_seek_step))[PlayerSetting.getSeekStepIndex()]);
+        mBinding.controlAlphaText.setText(String.valueOf(PlayerSetting.getControlAlpha()));
+        mBinding.controlAlphaSeek.setProgress(PlayerSetting.getControlAlpha());
         mBinding.lutText.setText(LutSetting.getSummary());
         setMpvRows();
         mBinding.renderText.setText((render = ResUtil.getStringArray(R.array.select_render))[PlayerSetting.getRender()]);
@@ -111,6 +114,18 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         mBinding.kernel.setOnClickListener(this::setKernel);
         mBinding.scale.setOnClickListener(this::setScale);
         mBinding.seekStep.setOnClickListener(this::setSeekStep);
+        mBinding.controlAlphaSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                mBinding.controlAlphaText.setText(String.valueOf(progress));
+            }
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) { }
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+                PlayerSetting.putControlAlpha(seekBar.getProgress());
+            }
+        });
         mBinding.lut.setOnClickListener(this::onLut);
         mBinding.mpvConfig.setOnClickListener(view -> MpvConfigDialog.show(this, () -> mBinding.mpvConfigText.setText(MpvConfigStore.summary())));
         mBinding.blurayMenu.setOnClickListener(view -> {

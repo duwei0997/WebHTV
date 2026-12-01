@@ -824,6 +824,7 @@
     <string name="player_kernel">播放器內核</string>
     <string name="player_scale">縮放比例</string>
     <string name="player_seek_step">快進步長</string>
+    <string name="player_control_alpha">底部選單透明度</string>
     <string name="player_lut">LUT 調色</string>
     <string name="player_mpv_config">MPV 設定管理</string>
     <string name="player_bluray_menu">藍光原盤選單</string>

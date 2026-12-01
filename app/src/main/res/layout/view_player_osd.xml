@@ -19,10 +19,10 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="top|start"
-            android:layout_marginEnd="128dp"
+            android:layout_marginEnd="96dp"
             android:ellipsize="end"
             android:fontFeatureSettings="tnum"
-            android:maxLines="2"
+            android:maxLines="4"
             android:shadowColor="#CC000000"
             android:shadowDx="1.5"
             android:shadowDy="1.5"
@@ -30,7 +30,7 @@
             android:textColor="@color/white"
             android:textSize="14sp"
             android:visibility="gone"
-            tools:text="片名 第 1 集&#10;3840 x 2160"
+            tools:text="片名 第 1 集&#10;HEVC / 23.98fps / 8.5Mbps / 1920 x 1080&#10;5.1 / E-AC3 / 48kHz"
             tools:visibility="visible" />
 
         <com.google.android.material.textview.MaterialTextView

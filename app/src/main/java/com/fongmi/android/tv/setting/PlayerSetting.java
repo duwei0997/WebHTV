@@ -1,7 +1,12 @@
 package com.fongmi.android.tv.setting;
 
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.provider.Settings;
+import android.util.TypedValue;
+import android.view.View;
 
 import com.fongmi.android.tv.App;
 import com.github.catvod.utils.Prefers;
@@ -294,6 +299,41 @@ public class PlayerSetting {
 
     public static void putBackground(int background) {
         Prefers.put("background", BackgroundPlaybackPolicy.normalize(background));
+    }
+
+    /**
+     * 底部控制条背景透明度，0..100。
+     * TV 旧行为为全不透明(100)，手机旧行为为 20。
+     */
+    public static int getControlAlpha() {
+        int fallback = com.fongmi.android.tv.utils.Util.isLeanback() ? 100 : 20;
+        return Math.min(Math.max(Prefers.getInt("control_alpha", fallback), 0), 100);
+    }
+
+    public static void putControlAlpha(int value) {
+        Prefers.put("control_alpha", Math.min(Math.max(value, 0), 100));
+    }
+
+    /** 0..100 -> 0..255 */
+    public static int getControlAlphaValue() {
+        return getControlAlpha() * 255 / 100;
+    }
+
+    /** 把当前透明度应用到播放页控制条根 view：TV 保留 28dp 上圆角，手机纯黑。 */
+    public static void applyControlAlpha(View view) {
+        if (view == null) return;
+        int alpha = getControlAlphaValue();
+        if (com.fongmi.android.tv.utils.Util.isLeanback()) {
+            GradientDrawable drawable = new GradientDrawable();
+            // 高字节用 alpha、低字节只取 RGB；不能 OR 0xFF1F1F1F，否则透明度恒失效。
+            drawable.setColor((alpha << 24) | 0x001F1F1F);
+            float radius = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 28,
+                    App.get().getResources().getDisplayMetrics());
+            drawable.setCornerRadii(new float[]{radius, radius, radius, radius, 0, 0, 0, 0});
+            view.setBackground(drawable);
+        } else {
+            view.setBackground(new ColorDrawable(Color.argb(alpha, 0, 0, 0)));
+        }
     }
 
     public static boolean isBackgroundOff() {

@@ -1,10 +1,15 @@
 package com.fongmi.android.tv.ui.dialog;
 
+import android.app.Dialog;
 import android.content.Context;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -65,25 +70,36 @@ public final class PlayQueueDialog {
     private final PlayQueue queue;
     private final List<PlayQueue.Entry> items = new ArrayList<>();
 
+    private final boolean centered;
+
     @Nullable
-    private BottomSheetDialog dialog;
+    private Dialog dialog;
     private RecyclerView recyclerView;
     private TextView titleView;
     private TextView modeView;
     private TextView emptyView;
 
-    private PlayQueueDialog(Context context, Listener listener) {
+    private PlayQueueDialog(Context context, Listener listener, boolean centered) {
         this.context = context;
         this.listener = listener;
         this.queue = PlayQueueStore.get();
+        this.centered = centered;
     }
 
     public static void show(Context context, Listener listener) {
-        new PlayQueueDialog(context, listener).show();
+        show(context, listener, false);
+    }
+
+    /**
+     * centered=true 时用居中对话框（电视端遥控器更友好）；
+     * 默认 false 保持原来的底部弹窗，手机端行为不变。
+     */
+    public static void show(Context context, Listener listener, boolean centered) {
+        new PlayQueueDialog(context, listener, centered).show();
     }
 
     private void show() {
-        dialog = new BottomSheetDialog(context);
+        dialog = centered ? new Dialog(context, R.style.Theme_WebHTV_LightDialog) : new BottomSheetDialog(context);
         LinearLayout root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
         int padding = ResUtil.dp2px(16);
@@ -98,8 +114,24 @@ public final class PlayQueueDialog {
         root.addView(buildFooter());
 
         dialog.setContentView(root);
+        if (centered) dialog.setOnShowListener(ignored -> resizeCentered(dialog));
         dialog.show();
         refresh();
+    }
+
+    /** 居中对话框的宽高与遮罩，照项目里 PlaybackPerformanceModal 的范式。 */
+    private void resizeCentered(Dialog dialog) {
+        Window window = dialog.getWindow();
+        if (window == null) return;
+        WindowManager.LayoutParams params = window.getAttributes();
+        params.width = (int) (ResUtil.getScreenWidth(context) * 0.62f);
+        params.height = WindowManager.LayoutParams.WRAP_CONTENT;
+        params.gravity = Gravity.CENTER;
+        params.dimAmount = 0.6f;
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        window.getDecorView().setPadding(0, 0, 0, 0);
+        window.setAttributes(params);
+        window.setLayout(params.width, params.height);
     }
 
     private View buildHeader() {

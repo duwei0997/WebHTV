@@ -189,9 +189,46 @@ public class PlayerOsdController {
             return;
         }
         String title = PlayerSetting.isOsdTitle() ? source.getTitle() : "";
-        String size = PlayerSetting.isOsdResolution() && player != null ? player.getSizeText() : "";
-        topLeft.setText(join("\n", title, size));
+        String videoLine = "";
+        String audioLine = "";
+        if (PlayerSetting.isOsdResolution() && player != null) {
+            PlaybackAnalyticsListener.Snapshot snapshot = player.isExo() ? PlaybackAnalyticsListener.getSnapshot() : PlaybackAnalyticsListener.Snapshot.empty();
+            Format video = resolveVideoFormat(snapshot, player);
+            videoLine = join(" / ",
+                    emptyDash(compactVideoCodec(getVideoCodecName(video))),
+                    emptyDash(getFrameRate(video, player)),
+                    emptyDash(getBitrate(video, player)),
+                    emptyDash(player.getSizeText()));
+            audioLine = formatOsdAudio(player.getAudioPlaybackDiagnostics());
+        }
+        topLeft.setText(join("\n", title, videoLine, audioLine));
         topLeft.setVisibility(TextUtils.isEmpty(topLeft.getText()) ? View.GONE : View.VISIBLE);
+    }
+
+    /** 抽取当前视频 Format：优先实时快照，其次错误格式，最后播放器声明值。 */
+    private Format resolveVideoFormat(PlaybackAnalyticsListener.Snapshot snapshot, PlayerManager player) {
+        if (snapshot.videoFormat() != null) return snapshot.videoFormat();
+        if (snapshot.errorFormat() != null) return snapshot.errorFormat();
+        return player == null ? null : player.getVideoFormat();
+    }
+
+    /** 把 "H.265 / HEVC" 收敛成 "HEVC"，避免与屏显的 " / " 分隔符冲突。 */
+    private String compactVideoCodec(String name) {
+        if (TextUtils.isEmpty(name)) return "";
+        int index = name.indexOf(" / ");
+        return index > 0 ? name.substring(index + 3) : name;
+    }
+
+    /** 音频行：声道 / 编码 / 采样率，全部取自真实播放快照。 */
+    private String formatOsdAudio(AudioPlaybackDiagnostics.Snapshot snapshot) {
+        if (snapshot == null || !snapshot.available()) return "";
+        AudioPlaybackDiagnostics.Track active = snapshot.activeTrack().available()
+                ? snapshot.activeTrack() : snapshot.originalTrack();
+        String channels = AudioPlaybackDiagnostics.channelLabel(active.channels());
+        String codec = active.codec();
+        int rate = snapshot.outputSampleRate() > 0 ? snapshot.outputSampleRate() : active.sampleRate();
+        String sampleRate = rate > 0 ? (rate % 1000 == 0 ? rate / 1000 + "kHz" : String.format(Locale.US, "%.1fkHz", rate / 1000f)) : "";
+        return join(" / ", emptyDash(channels), emptyDash(codec), emptyDash(sampleRate));
     }
 
     private void setTopRight() {

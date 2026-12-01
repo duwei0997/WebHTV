@@ -637,6 +637,7 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
     private void showControl(View view) {
         setPlayParamsState();
         mBinding.control.getRoot().setVisibility(View.VISIBLE);
+        PlayerSetting.applyControlAlpha(mBinding.control.getRoot());
         mBinding.widget.top.setVisibility(View.VISIBLE);
         if (mOsd != null) mOsd.setControlsVisible(true);
         App.post(view::requestFocus, 25);

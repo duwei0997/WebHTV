@@ -2724,7 +2724,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             public int onAddSeasonToQueue() {
                 return addSeasonToQueue();
             }
-        });
+        }, true);
     }
 
     /** 播放队列里选中的条目：把它定为当前项并按普通剧集播放。 */
@@ -3849,6 +3849,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         showTopInfo();
         setPlayParamsState();
         mBinding.control.getRoot().setVisibility(View.VISIBLE);
+        PlayerSetting.applyControlAlpha(mBinding.control.getRoot());
         updateCustomButtonVisibility();
         if (mOsd != null) mOsd.setControlsVisible(true);
         view.requestFocus();

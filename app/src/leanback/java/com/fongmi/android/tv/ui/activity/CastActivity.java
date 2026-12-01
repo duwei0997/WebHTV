@@ -295,6 +295,7 @@ public class CastActivity extends PlaybackActivity implements CustomKeyDownVod.L
 
     private void showControl() {
         mBinding.control.getRoot().setVisibility(View.VISIBLE);
+        PlayerSetting.applyControlAlpha(mBinding.control.getRoot());
         mBinding.control.action.reset.requestFocus();
         setR1Callback();
     }

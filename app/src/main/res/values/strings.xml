@@ -842,6 +842,7 @@
     <string name="player_kernel">Player engine</string>
     <string name="player_scale">Scale</string>
     <string name="player_seek_step">Seek step</string>
+    <string name="player_control_alpha">Bottom bar opacity</string>
     <string name="player_lut">LUT color</string>
     <string name="player_mpv_config">MPV config manager</string>
     <string name="player_bluray_menu">Blu-ray disc menu</string>
