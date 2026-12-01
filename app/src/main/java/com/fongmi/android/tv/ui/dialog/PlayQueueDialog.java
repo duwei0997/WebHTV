@@ -13,6 +13,8 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -317,6 +319,19 @@ public final class PlayQueueDialog {
         // 空队列时列表没什么可看，换成一段带指引的说明；非空时把列表让出来。
         if (emptyView != null) emptyView.setVisibility(queue.isEmpty() ? View.VISIBLE : View.GONE);
         if (recyclerView != null) recyclerView.setVisibility(queue.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private static int modeLabel(String mode) {
+        return switch (PlayQueue.normalizeMode(mode)) {
+            case PlayQueue.MODE_ALL -> R.string.play_queue_mode_all;
+            case PlayQueue.MODE_ONE -> R.string.play_queue_mode_one;
+            default -> R.string.play_queue_mode_off;
+        };
+    }
+
+    private void dismiss() {
+        if (dialog != null) dialog.dismiss();
+        dialog = null;
     }
 
     // ---------------- 电视勾选视图 ----------------
