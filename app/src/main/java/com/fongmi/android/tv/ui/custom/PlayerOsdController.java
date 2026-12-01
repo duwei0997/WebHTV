@@ -112,8 +112,10 @@ public class PlayerOsdController {
 
     public void start() {
         started = true;
-        // 左上角三行信息（片名 + 视频 + 音频）要求常显，与 OSD 各开关无关，
-        // 因此这里不再被 isOsdEnabled() 挡住；其余元素仍由各自的 isOsdXxx() 门控。
+        if (!PlayerSetting.isOsdEnabled()) {
+            root.setVisibility(View.GONE);
+            return;
+        }
         resetSpeed();
         App.post(update, 0);
     }
@@ -158,19 +160,15 @@ public class PlayerOsdController {
     }
 
     private boolean render() {
-        // root 恒可见：三行信息常显。其他 OSD 元素在各自的 setter 里按开关显隐。
-        root.setVisibility(View.VISIBLE);
+        boolean enabled = PlayerSetting.isOsdEnabled();
+        if (!enabled) {
+            stopDiagnosticsSampling();
+            root.setVisibility(View.GONE);
+            return false;
+        }
+        root.setVisibility(controlsVisible ? View.GONE : View.VISIBLE);
         if (controlsVisible) {
             stopDiagnosticsSampling();
-            setTextSize(miniSp);
-            PlayerManager player = source.getPlayer();
-            setTopLeft(player);
-            setTopRight();
-            topLeft.setVisibility(TextUtils.isEmpty(topLeft.getText()) ? View.GONE : View.VISIBLE);
-            bottomLeft.setVisibility(View.GONE);
-            bottomRight.setVisibility(View.GONE);
-            miniProgress.setVisibility(View.GONE);
-            diagnosticsPanel.setVisibility(View.GONE);
             return true;
         }
         setTextSize(miniSp);
@@ -186,12 +184,26 @@ public class PlayerOsdController {
     }
 
     private void setTopLeft(PlayerManager player) {
-        if (diagnosticsVisible) {
+        if ((!PlayerSetting.isOsdTitle() && !PlayerSetting.isOsdResolution()) || diagnosticsVisible) {
             topLeft.setVisibility(View.GONE);
             return;
         }
-        // 第一行片名常显，不再受 isOsdTitle() 门控（否则默认关闭时第一行是空的）。
-        String title = source.getTitle();
+        String title = PlayerSetting.isOsdTitle() ? source.getTitle() : "";
+        String[] lines = getInfoLines(player);
+        topLeft.setText(join("\n", title, lines[0], lines[1]));
+        topLeft.setVisibility(TextUtils.isEmpty(topLeft.getText()) ? View.GONE : View.VISIBLE);
+    }
+
+    /**
+     * 供标题栏（widget.top）复用的两行信息，与 OSD 开关无关：
+     * [0] 视频行：编码 / 帧率 / 码率 / 分辨率；[1] 音频行：声道 / 编码 / 采样率。
+     * 数据全部取自真实播放快照，拿不到时用 "-" 占位。
+     */
+    public String[] getInfoLines() {
+        return getInfoLines(source == null ? null : source.getPlayer());
+    }
+
+    private String[] getInfoLines(PlayerManager player) {
         String videoLine = "";
         String audioLine = "";
         if (player != null) {
@@ -204,8 +216,7 @@ public class PlayerOsdController {
                     emptyDash(player.getSizeText()));
             audioLine = formatOsdAudio(player.getAudioPlaybackDiagnostics());
         }
-        topLeft.setText(join("\n", title, videoLine, audioLine));
-        topLeft.setVisibility(TextUtils.isEmpty(topLeft.getText()) ? View.GONE : View.VISIBLE);
+        return new String[]{videoLine, audioLine};
     }
 
     /** 抽取当前视频 Format：优先实时快照，其次错误格式，最后播放器声明值。 */

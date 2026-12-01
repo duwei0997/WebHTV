@@ -32,9 +32,26 @@
             android:layout_height="wrap_content"
             android:layout_below="@+id/title"
             android:layout_alignStart="@+id/title"
+            android:layout_marginEnd="16dp"
+            android:ellipsize="end"
+            android:singleLine="true"
             android:textColor="@color/white"
-            android:textSize="16sp"
-            tools:text="1920 x 1080" />
+            android:textSize="14sp"
+            tools:text="HEVC / 23.98fps / 8.5Mbps / 1920 x 1080" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/audioInfo"
+            style="@style/Shadow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_below="@+id/size"
+            android:layout_alignStart="@+id/title"
+            android:layout_marginEnd="16dp"
+            android:ellipsize="end"
+            android:singleLine="true"
+            android:textColor="@color/white"
+            android:textSize="14sp"
+            tools:text="5.1 / E-AC3 / 48kHz" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/clock"

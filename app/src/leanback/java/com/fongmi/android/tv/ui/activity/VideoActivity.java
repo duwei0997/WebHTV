@@ -3860,7 +3860,14 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             return;
         }
         mBinding.widget.top.setVisibility(View.VISIBLE);
-        mBinding.widget.size.setText(player().getSizeText());
+        updateWidgetInfo();
+    }
+
+    /** 片名下方的两行：视频行放 size，音频行放 audioInfo；与 OSD 开关无关，随标题栏一起显隐。 */
+    private void updateWidgetInfo() {
+        String[] lines = mOsd == null ? new String[]{"", ""} : mOsd.getInfoLines();
+        mBinding.widget.size.setText(lines[0]);
+        mBinding.widget.audioInfo.setText(lines[1]);
     }
 
     private void hideInfo() {
@@ -6043,7 +6050,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     @Override
     protected void onSizeChanged(VideoSize size) {
         applyResizeMode(getScale());
-        mBinding.widget.size.setText(player().getSizeText());
+        updateWidgetInfo();
     }
 
     @Override
