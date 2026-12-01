@@ -35,6 +35,7 @@ import com.fongmi.android.tv.ui.dialog.PlayerKernelDialog;
 import com.fongmi.android.tv.ui.dialog.SpeedDialog;
 import com.fongmi.android.tv.ui.dialog.UaDialog;
 import com.fongmi.android.tv.utils.FileUtil;
+import com.fongmi.android.tv.utils.KeyUtil;
 import com.fongmi.android.tv.utils.ResUtil;
 
 import java.text.DecimalFormat;
@@ -125,6 +126,17 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
             public void onStopTrackingTouch(SeekBar seekBar) {
                 PlayerSetting.putControlAlpha(seekBar.getProgress());
             }
+        });
+        mBinding.controlAlpha.setOnKeyListener((v, keyCode, event) -> {
+            if (!KeyUtil.isActionDown(event)) return false;
+            if (!KeyUtil.isLeftKey(event) && !KeyUtil.isRightKey(event)) return false;
+            int step = event.getRepeatCount() > 0 ? 5 : 1;
+            int cur = mBinding.controlAlphaSeek.getProgress();
+            int next = Math.max(0, Math.min(100, cur + (KeyUtil.isRightKey(event) ? step : -step)));
+            mBinding.controlAlphaSeek.setProgress(next);
+            mBinding.controlAlphaText.setText(String.valueOf(next));
+            PlayerSetting.putControlAlpha(next);
+            return true;
         });
         mBinding.lut.setOnClickListener(this::onLut);
         mBinding.mpvConfig.setOnClickListener(view -> MpvConfigDialog.show(this, () -> mBinding.mpvConfigText.setText(MpvConfigStore.summary())));

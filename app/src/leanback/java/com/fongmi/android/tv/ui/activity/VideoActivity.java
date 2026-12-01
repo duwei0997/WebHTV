@@ -2724,6 +2724,35 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             public int onAddSeasonToQueue() {
                 return addSeasonToQueue();
             }
+
+            /** 电视勾选视图：列出当前源的全部剧集。 */
+            @Override
+            public List<PlayQueue.Entry> getQueueEpisodes() {
+                Flag flag = getFlag();
+                List<Episode> episodes = flag == null ? null : flag.getEpisodes();
+                List<PlayQueue.Entry> entries = new ArrayList<>();
+                if (episodes == null) return entries;
+                for (Episode episode : episodes) {
+                    if (episode == null || TextUtils.isEmpty(episode.getUrl())) continue;
+                    entries.add(new PlayQueue.Entry(episode.getName(), episode.getUrl()));
+                }
+                return entries;
+            }
+
+            /** 电视勾选视图：当前正在播的剧集 URL，用于默认勾选它之后的集。 */
+            @Override
+            public String getCurrentEpisodeUrl() {
+                Episode episode = getEpisode();
+                return episode == null ? null : episode.getUrl();
+            }
+
+            /** 电视勾选视图：把勾选的集加入队列。 */
+            @Override
+            public int onAddSelectedToQueue(List<PlayQueue.Entry> selected) {
+                int added = PlayQueueStore.addAll(selected);
+                if (added > 0) PlayQueueStore.markCurrent(getEpisode() == null ? null : getEpisode().getUrl());
+                return added;
+            }
         }, true);
     }
 

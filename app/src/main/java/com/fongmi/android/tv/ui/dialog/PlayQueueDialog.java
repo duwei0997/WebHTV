@@ -2,14 +2,17 @@ package com.fongmi.android.tv.ui.dialog;
 
 import android.app.Dialog;
 import android.content.Context;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.StateListDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.Window;
-import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -22,6 +25,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.setting.PlayQueue;
 import com.fongmi.android.tv.setting.PlayQueueStore;
+import com.fongmi.android.tv.utils.KeyUtil;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.ThemeColors;
@@ -29,22 +33,24 @@ import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
- * 播放队列面板：查看、拖拽排序、删除、切循环模式，并可点击任意项直接播放。
+ * 播放队列面板。
  *
- * <p>用 {@link BottomSheetDialog} 而不是普通弹窗，因为队列可能很长，需要在播放画面上
- * 滚动浏览；这与项目里其它播放相关的面板保持一致。拖拽排序复用 {@link ItemTouchHelper}，
- * 与自定义采集站、播放按钮配置的做法相同。
+ * <p>两种形态：
+ * <ul>
+ *   <li><b>手机（centered=false）</b>：原来的持久化队列视图——查看、拖拽排序、删除、切循环、
+ *       点选播放；底部「加当前 / 加整季 / 清空」。</li>
+ *   <li><b>电视（centered=true）</b>：改成「当前源剧集的勾选视图」——列出当前线路的全部集，
+ *       默认勾选当前播放集之后的所有集；每行两个焦点位（勾选框 + 集名），勾选框按 OK 切换、
+ *       集名按 OK 直接播放；底部「加已选 / 加全部」。遥控器用焦点描边高亮。</li>
+ * </ul>
  *
- * <p>队列的顺位规则全部交给 {@link PlayQueue}，这里只负责把它的结果画出来，
- * 避免界面层再维护一份下标。
- *
- * <p><b>添加入口放在这里，而不是只挂在播放页按钮的长按上。</b>之前面板只有「清空队列」，
- * 而「加入队列」全靠长按播放页的队列/剧集按钮——没有任何视觉提示，用户找不到，
- * 只会觉得这个功能没做完。面板是用户唯一会主动打开来看队列的地方，所以「加当前」
- * 与「加整季」两个按钮就放在这里；长按那两条路径保留，两者共用同一份实现。
+ * <p>队列的顺位规则全部交给 {@link PlayQueue}，界面层不维护另一份下标。电视视图里的数据由
+ * 播放页通过 {@link Listener} 提供，Dialog 不直接读播放器或剧集列表，避免和手机端数据来源耦合。
  */
 public final class PlayQueueDialog {
 
@@ -63,14 +69,34 @@ public final class PlayQueueDialog {
 
         /** 把当前源的全部剧集加入队列；返回真正加入的数量，0 表示没得加。 */
         int onAddSeasonToQueue();
+
+        /** 电视勾选视图：当前源的全部剧集。默认空，手机端不重写。 */
+        default List<PlayQueue.Entry> getQueueEpisodes() {
+            return new ArrayList<>();
+        }
+
+        /** 电视勾选视图：当前正在播的剧集 URL，用于默认勾选「它之后的集」。默认空。 */
+        @Nullable
+        default String getCurrentEpisodeUrl() {
+            return null;
+        }
+
+        /** 电视勾选视图：把勾选的条目加入队列；返回真正加入的数量。默认 0。 */
+        default int onAddSelectedToQueue(List<PlayQueue.Entry> selected) {
+            return 0;
+        }
     }
 
     private final Context context;
     private final Listener listener;
     private final PlayQueue queue;
     private final List<PlayQueue.Entry> items = new ArrayList<>();
-
     private final boolean centered;
+
+    // 电视勾选视图的数据与勾选状态
+    private final List<PlayQueue.Entry> episodes = new ArrayList<>();
+    private final Set<String> checked = new HashSet<>();
+    private String currentUrl;
 
     @Nullable
     private Dialog dialog;
@@ -91,8 +117,8 @@ public final class PlayQueueDialog {
     }
 
     /**
-     * centered=true 时用居中对话框（电视端遥控器更友好）；
-     * 默认 false 保持原来的底部弹窗，手机端行为不变。
+     * centered=true 时用居中对话框（电视端遥控器更友好），并切换到当前源剧集的勾选视图；
+     * 默认 false 保持原来的底部弹窗 + 持久化队列视图，手机端行为不变。
      */
     public static void show(Context context, Listener listener, boolean centered) {
         new PlayQueueDialog(context, listener, centered).show();
@@ -106,17 +132,28 @@ public final class PlayQueueDialog {
         root.setPadding(padding, padding, padding, ResUtil.dp2px(8));
 
         root.addView(buildHeader());
-        root.addView(buildEmpty());
-        recyclerView = new RecyclerView(context);
-        recyclerView.setLayoutManager(new LinearLayoutManager(context));
-        recyclerView.setAdapter(new QueueAdapter());
-        root.addView(recyclerView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        root.addView(buildFooter());
+        if (centered) {
+            initEpisodeData();
+            root.addView(buildEmpty());
+            recyclerView = new RecyclerView(context);
+            recyclerView.setLayoutManager(new LinearLayoutManager(context));
+            recyclerView.setAdapter(new EpisodeAdapter());
+            root.addView(recyclerView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+            root.addView(buildEpisodeFooter());
+        } else {
+            root.addView(buildEmpty());
+            recyclerView = new RecyclerView(context);
+            recyclerView.setLayoutManager(new LinearLayoutManager(context));
+            recyclerView.setAdapter(new QueueAdapter());
+            root.addView(recyclerView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+            root.addView(buildFooter());
+        }
 
         dialog.setContentView(root);
         if (centered) dialog.setOnShowListener(ignored -> resizeCentered(dialog));
         dialog.show();
-        refresh();
+        if (centered) refreshEpisodes();
+        else refresh();
     }
 
     /** 居中对话框的宽高与遮罩，照项目里 PlaybackPerformanceModal 的范式。 */
@@ -152,7 +189,8 @@ public final class PlayQueueDialog {
         modeView.setOnClickListener(view -> {
             queue.setMode(PlayQueue.cycleMode(queue.mode()));
             PlayQueueStore.save();
-            refresh();
+            if (centered) refreshEpisodes();
+            else refresh();
         });
         row.addView(modeView);
         return row;
@@ -173,6 +211,7 @@ public final class PlayQueueDialog {
         emptyView.setPadding(0, ResUtil.dp2px(8), 0, ResUtil.dp2px(8));
         return emptyView;
     }
+
     private View buildFooter() {
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -188,6 +227,16 @@ public final class PlayQueueDialog {
         return row;
     }
 
+    /** 电视勾选视图的底部：「加已选 / 加全部」。 */
+    private View buildEpisodeFooter() {
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(action(R.string.play_queue_add_selected, ThemeColors.accent(context), view -> addSelected()));
+        row.addView(action(R.string.play_queue_add_all, ThemeColors.accent(context), view -> addSeason()));
+        return row;
+    }
+
     private TextView action(int label, int color, View.OnClickListener listener) {
         TextView view = new TextView(context);
         view.setText(label);
@@ -195,6 +244,8 @@ public final class PlayQueueDialog {
         view.setTextColor(color);
         view.setPadding(ResUtil.dp2px(12), ResUtil.dp2px(8), ResUtil.dp2px(12), ResUtil.dp2px(8));
         view.setOnClickListener(listener);
+        view.setFocusable(true);
+        view.setBackground(focusDrawable());
         return view;
     }
 
@@ -212,8 +263,28 @@ public final class PlayQueueDialog {
     private void addSeason() {
         int added = listener.onAddSeasonToQueue();
         if (added > 0) {
-            refresh();
+            if (centered) refreshEpisodes();
+            else refresh();
             Notify.show(context.getString(R.string.play_queue_add_season_done, added));
+        } else {
+            Notify.show(R.string.play_queue_unsupported);
+        }
+    }
+
+    /** 电视勾选视图：把勾选的集加入队列。 */
+    private void addSelected() {
+        List<PlayQueue.Entry> selected = new ArrayList<>();
+        for (PlayQueue.Entry entry : episodes) {
+            if (checked.contains(entry.url)) selected.add(entry);
+        }
+        if (selected.isEmpty()) {
+            Notify.show(R.string.play_queue_empty);
+            return;
+        }
+        int added = listener.onAddSelectedToQueue(selected);
+        if (added > 0) {
+            Notify.show(context.getString(R.string.play_queue_add_selected_done, added));
+            dismiss();
         } else {
             Notify.show(R.string.play_queue_unsupported);
         }
@@ -236,7 +307,7 @@ public final class PlayQueueDialog {
                 .show();
     }
 
-    /** 把模型里的队列同步进列表并刷新文字。 */
+    /** 把模型里的队列同步进列表并刷新文字（手机端）。 */
     private void refresh() {
         items.clear();
         items.addAll(queue.entries());
@@ -248,18 +319,189 @@ public final class PlayQueueDialog {
         if (recyclerView != null) recyclerView.setVisibility(queue.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
-    private static int modeLabel(String mode) {
-        return switch (PlayQueue.normalizeMode(mode)) {
-            case PlayQueue.MODE_ALL -> R.string.play_queue_mode_all;
-            case PlayQueue.MODE_ONE -> R.string.play_queue_mode_one;
-            default -> R.string.play_queue_mode_off;
-        };
+    // ---------------- 电视勾选视图 ----------------
+
+    /** 读取当前源剧集与当前播放集，并初始化勾选状态。 */
+    private void initEpisodeData() {
+        episodes.clear();
+        checked.clear();
+        List<PlayQueue.Entry> source = listener.getQueueEpisodes();
+        if (source != null) {
+            for (PlayQueue.Entry entry : source) {
+                if (entry != null && !TextUtils.isEmpty(entry.url)) episodes.add(entry);
+            }
+        }
+        currentUrl = listener.getCurrentEpisodeUrl();
+        int currentIndex = -1;
+        for (int i = 0; i < episodes.size(); i++) {
+            if (!TextUtils.isEmpty(currentUrl) && currentUrl.equals(episodes.get(i).url)) {
+                currentIndex = i;
+                break;
+            }
+        }
+        // 默认勾选当前播放集之后的所有集（不含当前集）；找不到当前集时勾选全部。
+        for (int i = 0; i < episodes.size(); i++) {
+            if (currentIndex < 0 || i > currentIndex) checked.add(episodes.get(i).url);
+        }
     }
 
-    private void dismiss() {
-        if (dialog != null) dialog.dismiss();
-        dialog = null;
+    private void refreshEpisodes() {
+        if (titleView != null) titleView.setText(context.getString(R.string.play_queue_title));
+        if (modeView != null) modeView.setText(context.getString(modeLabel(queue.mode())));
+        boolean empty = episodes.isEmpty();
+        if (emptyView != null) emptyView.setVisibility(empty ? View.VISIBLE : View.GONE);
+        if (recyclerView != null) recyclerView.setVisibility(empty ? View.GONE : View.VISIBLE);
+        if (recyclerView != null && recyclerView.getAdapter() != null) recyclerView.getAdapter().notifyDataSetChanged();
+        // 打开后面板后，把焦点落到第一个可勾选项的勾选框上。
+        if (!empty) recyclerView.post(() -> {
+            RecyclerView.ViewHolder holder = recyclerView.findViewHolderForAdapterPosition(0);
+            if (holder != null && holder.itemView instanceof LinearLayout) {
+                View first = ((LinearLayout) holder.itemView).getChildAt(0);
+                if (first != null) first.requestFocus();
+            }
+        });
     }
+
+    /** 程序化焦点描边：高亮到队列项时画一圈可见的边框，和底部菜单的焦点圈一个意思。 */
+    private Drawable focusDrawable() {
+        int stroke = ResUtil.dp2px(2);
+        StateListDrawable drawable = new StateListDrawable();
+        drawable.addState(new int[]{android.R.attr.state_focused}, new BorderDrawable(stroke, ThemeColors.accent(context)));
+        drawable.addState(new int[]{}, new BorderDrawable(0, Color.TRANSPARENT));
+        return drawable;
+    }
+
+    /** 只在聚焦时画边框的轻量 Drawable，避免跨 sourceSet 引用 leanback 专属 selector 资源。 */
+    private static final class BorderDrawable extends Drawable {
+        private final int stroke;
+        private final int color;
+
+        BorderDrawable(int stroke, int color) {
+            this.stroke = stroke;
+            this.color = color;
+        }
+
+        @Override
+        public void draw(@NonNull Canvas canvas) {
+            if (stroke <= 0) return;
+            int w = getBounds().width();
+            int h = getBounds().height();
+            android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            paint.setStyle(android.graphics.Paint.Style.STROKE);
+            paint.setStrokeWidth(stroke);
+            paint.setColor(color);
+            canvas.drawRect(stroke / 2f, stroke / 2f, w - stroke / 2f, h - stroke / 2f, paint);
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+        }
+
+        @Override
+        public void setColorFilter(@Nullable ColorFilter colorFilter) {
+        }
+
+        @Override
+        public int getOpacity() {
+            return android.graphics.PixelFormat.TRANSLUCENT;
+        }
+    }
+
+    /** 电视端当前源剧集的勾选列表。 */
+    private final class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.Holder> {
+
+        @NonNull
+        @Override
+        public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            LinearLayout row = new LinearLayout(context);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            int vPadding = ResUtil.dp2px(8);
+            int hPadding = ResUtil.dp2px(10);
+            row.setPadding(hPadding, vPadding, hPadding, vPadding);
+            row.setBackground(focusDrawable());
+
+            // 左列只放勾选框，不重复显示集名。
+            TextView check = new TextView(context);
+            check.setTextSize(18);
+            check.setTextColor(ThemeColors.accent(context));
+            check.setFocusable(true);
+            check.setBackground(focusDrawable());
+            int gap = ResUtil.dp2px(8) * 3; // 左右两列间隔约 3 个字符
+            check.setPadding(0, ResUtil.dp2px(4), gap, ResUtil.dp2px(4));
+            row.addView(check, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            TextView name = new TextView(context);
+            name.setTextSize(15);
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            name.setTextColor(ThemeColors.onSurface(context));
+            name.setFocusable(true);
+            name.setBackground(focusDrawable());
+            row.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+
+            return new Holder(row, check, name);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull Holder holder, int position) {
+            PlayQueue.Entry entry = episodes.get(position);
+            boolean isCurrent = !TextUtils.isEmpty(currentUrl) && currentUrl.equals(entry.url);
+            holder.check.setText(checked.contains(entry.url) ? "☑" : "☐");
+            holder.name.setText(isCurrent ? context.getString(R.string.play_queue_current) + " · " + entry.displayName() : entry.displayName());
+            holder.name.setTextColor(isCurrent ? ThemeColors.accent(context) : ThemeColors.onSurface(context));
+
+            // 勾选框：OK 键切换勾选；克隆点击行为，触摸也能用。
+            View.OnClickListener toggle = view -> {
+                if (checked.contains(entry.url)) checked.remove(entry.url);
+                else checked.add(entry.url);
+                notifyItemChanged(holder.getBindingAdapterPosition());
+            };
+            holder.check.setOnClickListener(toggle);
+            holder.check.setOnKeyListener((v, keyCode, event) -> {
+                if (KeyUtil.isEnterKey(event) && event.getAction() == KeyEvent.ACTION_UP) {
+                    toggle.onClick(v);
+                    return true;
+                }
+                return false;
+            });
+
+            // 集名：OK 键 / 点击直接播放该集并关闭面板。
+            View.OnClickListener play = view -> {
+                int index = holder.getBindingAdapterPosition();
+                if (index < 0 || index >= episodes.size()) return;
+                PlayQueue.Entry target = episodes.get(index);
+                dismiss();
+                listener.onPlayQueueEntry(target);
+            };
+            holder.name.setOnClickListener(play);
+            holder.name.setOnKeyListener((v, keyCode, event) -> {
+                if (KeyUtil.isEnterKey(event) && event.getAction() == KeyEvent.ACTION_UP) {
+                    play.onClick(v);
+                    return true;
+                }
+                return false;
+            });
+        }
+
+        @Override
+        public int getItemCount() {
+            return episodes.size();
+        }
+
+        final class Holder extends RecyclerView.ViewHolder {
+            final TextView check;
+            final TextView name;
+
+            Holder(@NonNull View itemView, TextView check, TextView name) {
+                super(itemView);
+                this.check = check;
+                this.name = name;
+            }
+        }
+    }
+
+    // ---------------- 手机端持久化队列视图 ----------------
 
     /** 队列列表；每行显示名称与「正在播放」标记，长按进入拖拽排序。 */
     private final class QueueAdapter extends RecyclerView.Adapter<QueueAdapter.Holder> {

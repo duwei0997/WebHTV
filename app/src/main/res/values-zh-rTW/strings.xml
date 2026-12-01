@@ -1464,6 +1464,9 @@
     <string name="play_queue_empty_hint">佇列為空。用下面的按鈕把正在播放的這一條加進來，或把當前來源的整季加進來。</string>
     <string name="play_queue_add_current">加當前</string>
     <string name="play_queue_add_season">加整季</string>
+    <string name="play_queue_add_selected">加已選</string>
+    <string name="play_queue_add_all">加全部</string>
+    <string name="play_queue_add_selected_done">已加入 %d 集到佇列</string>
     <string name="play_queue_added_current">已把當前條目加入佇列</string>
     <string name="play_gif_record_cancelled">已取消錄製</string>
     <string name="subtitle_translate">字幕翻譯</string>

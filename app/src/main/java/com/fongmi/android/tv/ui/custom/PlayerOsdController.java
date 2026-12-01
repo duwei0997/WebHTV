@@ -166,9 +166,18 @@ public class PlayerOsdController {
             root.setVisibility(View.GONE);
             return false;
         }
-        root.setVisibility(controlsVisible ? View.GONE : View.VISIBLE);
+        root.setVisibility(View.VISIBLE);
         if (controlsVisible) {
             stopDiagnosticsSampling();
+            setTextSize(miniSp);
+            PlayerManager player = source.getPlayer();
+            setTopLeft(player);
+            setTopRight();
+            topLeft.setVisibility(TextUtils.isEmpty(topLeft.getText()) ? View.GONE : View.VISIBLE);
+            bottomLeft.setVisibility(View.GONE);
+            bottomRight.setVisibility(View.GONE);
+            miniProgress.setVisibility(View.GONE);
+            diagnosticsPanel.setVisibility(View.GONE);
             return true;
         }
         setTextSize(miniSp);
@@ -184,14 +193,14 @@ public class PlayerOsdController {
     }
 
     private void setTopLeft(PlayerManager player) {
-        if ((!PlayerSetting.isOsdTitle() && !PlayerSetting.isOsdResolution()) || diagnosticsVisible) {
+        if (diagnosticsVisible) {
             topLeft.setVisibility(View.GONE);
             return;
         }
         String title = PlayerSetting.isOsdTitle() ? source.getTitle() : "";
         String videoLine = "";
         String audioLine = "";
-        if (PlayerSetting.isOsdResolution() && player != null) {
+        if (player != null) {
             PlaybackAnalyticsListener.Snapshot snapshot = player.isExo() ? PlaybackAnalyticsListener.getSnapshot() : PlaybackAnalyticsListener.Snapshot.empty();
             Format video = resolveVideoFormat(snapshot, player);
             videoLine = join(" / ",
