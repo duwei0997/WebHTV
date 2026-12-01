@@ -140,7 +140,9 @@ public final class PlayQueueDialog {
             recyclerView = new RecyclerView(context);
             recyclerView.setLayoutManager(new LinearLayoutManager(context));
             recyclerView.setAdapter(new EpisodeAdapter());
-            root.addView(recyclerView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+            // 局部悬浮窗：列表给固定高度（屏高 40%），不再用 weight 撑满整屏。
+            int listHeight = ResUtil.getScreenHeight(context) * 2 / 5;
+            root.addView(recyclerView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, listHeight));
             root.addView(buildEpisodeFooter());
         } else {
             root.addView(buildEmpty());
@@ -163,7 +165,7 @@ public final class PlayQueueDialog {
         Window window = dialog.getWindow();
         if (window == null) return;
         WindowManager.LayoutParams params = window.getAttributes();
-        params.width = (int) (ResUtil.getScreenWidth(context) * 0.62f);
+        params.width = (int) (ResUtil.getScreenWidth(context) * 0.5f);
         params.height = WindowManager.LayoutParams.WRAP_CONTENT;
         params.gravity = Gravity.CENTER;
         params.dimAmount = 0.6f;
@@ -251,16 +253,18 @@ public final class PlayQueueDialog {
         return row;
     }
 
-    /** 电视勾选视图的底部：「加已选 / 加全部 / 清空」。 */
+    /** 电视勾选视图的底部：「加已选 / 加全部 / 清空」三个按钮等间距横排。 */
     private View buildEpisodeFooter() {
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.addView(action(R.string.play_queue_add_selected, ThemeColors.accent(context), view -> addSelected()));
-        row.addView(action(R.string.play_queue_add_all, ThemeColors.accent(context), view -> addSeason()));
-        View spacer = new View(context);
-        row.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
-        row.addView(action(R.string.play_queue_clear, ThemeColors.detail(context), view -> confirmClear()));
+        TextView addSelected = action(R.string.play_queue_add_selected, ThemeColors.accent(context), view -> addSelected());
+        TextView addAll = action(R.string.play_queue_add_all, ThemeColors.accent(context), view -> addSeason());
+        TextView clear = action(R.string.play_queue_clear, ThemeColors.detail(context), view -> confirmClear());
+        for (TextView button : new TextView[]{addSelected, addAll, clear}) {
+            button.setGravity(Gravity.CENTER);
+            row.addView(button, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
         return row;
     }
 

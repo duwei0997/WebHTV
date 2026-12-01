@@ -336,6 +336,23 @@ public class PlayerSetting {
         }
     }
 
+    /** 把当前透明度应用到播放页顶部标题栏：与底部控制条对称，保留 28dp 下圆角。 */
+    public static void applyControlAlphaTop(View view) {
+        if (view == null) return;
+        int alpha = getControlAlphaValue();
+        if (com.fongmi.android.tv.utils.Util.isLeanback()) {
+            GradientDrawable drawable = new GradientDrawable();
+            drawable.setColor((alpha << 24) | 0x001F1F1F);
+            float radius = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 28,
+                    App.get().getResources().getDisplayMetrics());
+            // 底部是上圆角，顶部取镜像的下圆角，两块黑底对着画面中间。
+            drawable.setCornerRadii(new float[]{0, 0, 0, 0, radius, radius, radius, radius});
+            view.setBackground(drawable);
+        } else {
+            view.setBackground(new ColorDrawable(Color.argb(alpha, 0, 0, 0)));
+        }
+    }
+
     public static boolean isBackgroundOff() {
         return !isBackgroundOn();
     }

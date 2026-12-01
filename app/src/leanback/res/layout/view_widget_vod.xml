@@ -8,7 +8,10 @@
         android:id="@+id/top"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:padding="16dp"
+        android:paddingStart="16dp"
+        android:paddingTop="16dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="24dp"
         android:visibility="gone"
         tools:visibility="visible">
 
@@ -36,7 +39,7 @@
             android:ellipsize="end"
             android:singleLine="true"
             android:textColor="@color/white"
-            android:textSize="14sp"
+            android:textSize="18sp"
             tools:text="HEVC / 23.98fps / 8.5Mbps / 1920 x 1080" />
 
         <com.google.android.material.textview.MaterialTextView
@@ -50,7 +53,7 @@
             android:ellipsize="end"
             android:singleLine="true"
             android:textColor="@color/white"
-            android:textSize="14sp"
+            android:textSize="18sp"
             tools:text="5.1 / E-AC3 / 48kHz" />
 
         <com.google.android.material.textview.MaterialTextView

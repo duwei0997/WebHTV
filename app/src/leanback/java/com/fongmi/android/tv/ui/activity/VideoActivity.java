@@ -3860,6 +3860,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             return;
         }
         mBinding.widget.top.setVisibility(View.VISIBLE);
+        PlayerSetting.applyControlAlphaTop(mBinding.widget.top);
         updateWidgetInfo();
     }
 
