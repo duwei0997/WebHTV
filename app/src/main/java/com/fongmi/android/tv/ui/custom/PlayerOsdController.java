@@ -112,10 +112,8 @@ public class PlayerOsdController {
 
     public void start() {
         started = true;
-        if (!PlayerSetting.isOsdEnabled()) {
-            root.setVisibility(View.GONE);
-            return;
-        }
+        // 左上角三行信息（片名 + 视频 + 音频）要求常显，与 OSD 各开关无关，
+        // 因此这里不再被 isOsdEnabled() 挡住；其余元素仍由各自的 isOsdXxx() 门控。
         resetSpeed();
         App.post(update, 0);
     }
@@ -160,12 +158,7 @@ public class PlayerOsdController {
     }
 
     private boolean render() {
-        boolean enabled = PlayerSetting.isOsdEnabled();
-        if (!enabled) {
-            stopDiagnosticsSampling();
-            root.setVisibility(View.GONE);
-            return false;
-        }
+        // root 恒可见：三行信息常显。其他 OSD 元素在各自的 setter 里按开关显隐。
         root.setVisibility(View.VISIBLE);
         if (controlsVisible) {
             stopDiagnosticsSampling();
@@ -197,7 +190,8 @@ public class PlayerOsdController {
             topLeft.setVisibility(View.GONE);
             return;
         }
-        String title = PlayerSetting.isOsdTitle() ? source.getTitle() : "";
+        // 第一行片名常显，不再受 isOsdTitle() 门控（否则默认关闭时第一行是空的）。
+        String title = source.getTitle();
         String videoLine = "";
         String audioLine = "";
         if (player != null) {

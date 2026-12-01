@@ -130,8 +130,8 @@ public final class PlayQueueDialog {
         dialog = centered ? new Dialog(context, R.style.Theme_WebHTV_LightDialog) : new BottomSheetDialog(context);
         LinearLayout root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
-        int padding = ResUtil.dp2px(16);
-        root.setPadding(padding, padding, padding, ResUtil.dp2px(8));
+        int padding = ResUtil.dp2px(12);
+        root.setPadding(padding, ResUtil.dp2px(10), padding, ResUtil.dp2px(6));
 
         root.addView(buildHeader());
         if (centered) {
@@ -181,21 +181,43 @@ public final class PlayQueueDialog {
         titleView = new TextView(context);
         titleView.setTextSize(16);
         titleView.setTextColor(ThemeColors.onSurface(context));
-        row.addView(titleView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        row.addView(titleView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // 循环模式做成一个可点的标签，点一下在「顺序 / 列表 / 单集」之间轮换。
+        // 电视端要能用方向键走到它：设焦点能力 + 焦点框，OK 键切换；放在标题右边紧邻，
+        // 不推到最右，缩短和列表项之间的横向距离。
         modeView = new TextView(context);
         modeView.setTextSize(13);
         modeView.setTextColor(ThemeColors.action(context));
         modeView.setPadding(ResUtil.dp2px(10), ResUtil.dp2px(4), ResUtil.dp2px(10), ResUtil.dp2px(4));
-        modeView.setOnClickListener(view -> {
-            queue.setMode(PlayQueue.cycleMode(queue.mode()));
-            PlayQueueStore.save();
-            if (centered) refreshEpisodes();
-            else refresh();
+        modeView.setFocusable(true);
+        modeView.setBackground(focusDrawable());
+        modeView.setOnClickListener(view -> cycleMode());
+        modeView.setOnKeyListener((v, keyCode, event) -> {
+            if (KeyUtil.isEnterKey(event) && event.getAction() == KeyEvent.ACTION_UP) {
+                cycleMode();
+                return true;
+            }
+            return false;
         });
-        row.addView(modeView);
+        LinearLayout.LayoutParams modeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        modeLp.leftMargin = ResUtil.dp2px(12);
+        row.addView(modeView, modeLp);
+
+        // 剩余空间推到右侧，让标题 + 循环标签靠左，贴近列表项。
+        View spacer = new View(context);
+        row.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
         return row;
+    }
+
+    /** 切换循环模式（顺序 / 列表 / 单集），手机点按与电视 OK 共用。 */
+    private void cycleMode() {
+        queue.setMode(PlayQueue.cycleMode(queue.mode()));
+        PlayQueueStore.save();
+        if (centered) refreshEpisodes();
+        else refresh();
     }
 
     /**
@@ -229,13 +251,16 @@ public final class PlayQueueDialog {
         return row;
     }
 
-    /** 电视勾选视图的底部：「加已选 / 加全部」。 */
+    /** 电视勾选视图的底部：「加已选 / 加全部 / 清空」。 */
     private View buildEpisodeFooter() {
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(action(R.string.play_queue_add_selected, ThemeColors.accent(context), view -> addSelected()));
         row.addView(action(R.string.play_queue_add_all, ThemeColors.accent(context), view -> addSeason()));
+        View spacer = new View(context);
+        row.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
+        row.addView(action(R.string.play_queue_clear, ThemeColors.detail(context), view -> confirmClear()));
         return row;
     }
 
@@ -244,7 +269,7 @@ public final class PlayQueueDialog {
         view.setText(label);
         view.setTextSize(14);
         view.setTextColor(color);
-        view.setPadding(ResUtil.dp2px(12), ResUtil.dp2px(8), ResUtil.dp2px(12), ResUtil.dp2px(8));
+        view.setPadding(ResUtil.dp2px(8), ResUtil.dp2px(6), ResUtil.dp2px(8), ResUtil.dp2px(6));
         view.setOnClickListener(listener);
         view.setFocusable(true);
         view.setBackground(focusDrawable());
@@ -304,7 +329,8 @@ public final class PlayQueueDialog {
                     queue.clear();
                     PlayQueueStore.save();
                     Notify.show(R.string.play_queue_cleared);
-                    refresh();
+                    if (centered) refreshEpisodes();
+                    else refresh();
                 })
                 .show();
     }
@@ -431,10 +457,14 @@ public final class PlayQueueDialog {
             LinearLayout row = new LinearLayout(context);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            int vPadding = ResUtil.dp2px(8);
-            int hPadding = ResUtil.dp2px(10);
+            int vPadding = ResUtil.dp2px(6);
+            int hPadding = ResUtil.dp2px(8);
             row.setPadding(hPadding, vPadding, hPadding, vPadding);
-            row.setBackground(focusDrawable());
+
+            // 焦点框用均匀 padding 把内容包在正中间：每边留 4dp，连 2dp 描边≈比字形大 10px。
+            // 两列间隔改用 margin，避免被勾选框的焦点框一起框进去。
+            int boxPad = ResUtil.dp2px(4);
+            int gap = ResUtil.dp2px(8) * 3; // 左右两列间隔约 3 个字符
 
             // 左列只放勾选框，不重复显示集名。
             TextView check = new TextView(context);
@@ -442,9 +472,11 @@ public final class PlayQueueDialog {
             check.setTextColor(ThemeColors.accent(context));
             check.setFocusable(true);
             check.setBackground(focusDrawable());
-            int gap = ResUtil.dp2px(8) * 3; // 左右两列间隔约 3 个字符
-            check.setPadding(0, ResUtil.dp2px(4), gap, ResUtil.dp2px(4));
-            row.addView(check, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            check.setPadding(boxPad, boxPad, boxPad, boxPad);
+            LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            checkLp.rightMargin = gap;
+            row.addView(check, checkLp);
 
             TextView name = new TextView(context);
             name.setTextSize(15);
@@ -453,7 +485,10 @@ public final class PlayQueueDialog {
             name.setTextColor(ThemeColors.onSurface(context));
             name.setFocusable(true);
             name.setBackground(focusDrawable());
-            row.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            name.setPadding(boxPad, boxPad, boxPad, boxPad);
+            name.setMaxWidth(ResUtil.getScreenWidth(context) / 2);
+            row.addView(name, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
             return new Holder(row, check, name);
         }
