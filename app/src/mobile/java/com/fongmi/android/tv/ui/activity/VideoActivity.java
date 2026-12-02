@@ -4569,7 +4569,9 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         mBinding.control.back.setVisibility(isLock() ? View.GONE : View.VISIBLE);
         mBinding.control.top.setVisibility(isLock() ? View.GONE : View.VISIBLE);
         mBinding.control.getRoot().setVisibility(View.VISIBLE);
-        PlayerSetting.applyControlAlpha(mBinding.control.getRoot());
+        setSizeText();
+        com.fongmi.android.tv.ui.custom.MobileControlBackground.apply(mBinding.control.getRoot(),
+                mBinding.control.top, mBinding.control.bottom, mBinding.control.audioInfo, mBinding.control.seek);
         updateDiscMenuTools();
         updateCustomButtonVisibility();
         if (mOsd != null) mOsd.setControlsVisible(true);
@@ -6598,11 +6600,13 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     private void setSizeText() {
-        String text = player().getSizeText();
+        String[] lines = mOsd == null || service() == null ? new String[]{"", ""} : mOsd.getInfoLines();
         boolean hasTitle = !TextUtils.isEmpty(mBinding.control.title.getText());
         mBinding.control.title.setVisibility(hasTitle ? View.VISIBLE : View.INVISIBLE);
-        mBinding.control.size.setText(text);
-        mBinding.control.size.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+        mBinding.control.size.setText(TextUtils.isEmpty(lines[0]) ? "-" : lines[0]);
+        mBinding.control.audioInfo.setText(TextUtils.isEmpty(lines[1]) ? "-" : lines[1]);
+        mBinding.control.size.setVisibility(View.VISIBLE);
+        mBinding.control.getRoot().invalidate();
     }
 
     private MediaMetadata buildMetadata() {

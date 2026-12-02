@@ -24,6 +24,13 @@
         app:showAsAction="always" />
 
     <item
+        android:id="@+id/net_disk"
+        android:icon="@drawable/ic_action_netdisk"
+        android:title="@string/net_disk_title"
+        app:iconTint="@color/white"
+        app:showAsAction="always" />
+
+    <item
         android:id="@+id/web_home_fullscreen"
         android:icon="@drawable/ic_control_fullscreen"
         android:title="@string/play_fullscreen"

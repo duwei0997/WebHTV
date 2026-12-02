@@ -881,7 +881,9 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
         mBinding.control.back.setVisibility(isLock() ? View.GONE : View.VISIBLE);
         mBinding.control.top.setVisibility(isLock() ? View.GONE : View.VISIBLE);
         mBinding.control.getRoot().setVisibility(View.VISIBLE);
-        PlayerSetting.applyControlAlpha(mBinding.control.getRoot());
+        setSizeText();
+        com.fongmi.android.tv.ui.custom.MobileControlBackground.apply(mBinding.control.getRoot(),
+                mBinding.control.top, mBinding.control.bottom, mBinding.control.audioInfo, mBinding.control.seek);
         if (mOsd != null) mOsd.setControlsVisible(true);
         setR1Callback();
         hideInfo();
@@ -1249,17 +1251,20 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
     }
 
     private void setSizeText() {
-        String text = service() == null ? "" : player().getSizeText();
-        mBinding.control.size.setText(text);
-        mBinding.control.size.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+        String[] lines = mOsd == null || service() == null ? new String[]{"", ""} : mOsd.getInfoLines();
+        mBinding.control.size.setText(TextUtils.isEmpty(lines[0]) ? "-" : lines[0]);
+        mBinding.control.audioInfo.setText(TextUtils.isEmpty(lines[1]) ? "-" : lines[1]);
+        mBinding.control.size.setVisibility(View.VISIBLE);
+        mBinding.control.getRoot().invalidate();
     }
 
     private void resetAdapter() {
         liveMenuRendered = false;
         mBinding.control.action.line.setVisibility(View.GONE);
         mBinding.control.title.setText("");
-        mBinding.control.size.setText("");
-        mBinding.control.size.setVisibility(View.GONE);
+        mBinding.control.size.setText("-");
+        mBinding.control.audioInfo.setText("-");
+        mBinding.control.size.setVisibility(View.VISIBLE);
         mEpgDataAdapter.clear();
         mChannelAdapter.clear();
         mGroupAdapter.clear();
