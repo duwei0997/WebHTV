@@ -46,6 +46,7 @@
             android:layout_height="wrap_content"
             android:background="@drawable/shape_vod_list"
             android:focusable="true"
+            android:foreground="@drawable/selector_vod"
             android:paddingStart="12dp"
             android:paddingTop="8dp"
             android:paddingEnd="12dp"
