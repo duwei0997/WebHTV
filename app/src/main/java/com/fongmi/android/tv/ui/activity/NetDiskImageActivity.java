@@ -162,7 +162,8 @@ public class NetDiskImageActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
-        if (mBinding != null) Glide.with(this).clear(mBinding.image);
+        // Glide.with(this) is invalid once Android has started destroying this Activity.
+        // The Activity-bound RequestManager clears its requests with the lifecycle.
         super.onDestroy();
     }
 }
