@@ -52,6 +52,16 @@ public class NetDiskAddressTest {
         assertFalse(NetDiskAddress.parse("webdav://nas.example.com/dav/").secure());
     }
 
+    /** URL 内的 /dav 是账号根；连接测试应从空的账号相对路径开始枚举。 */
+    @Test
+    public void parsesPlainLanWebDavRootWithoutAddingAnotherDavSegment() {
+        NetDiskAddress.Parsed parsed = NetDiskAddress.parse("http://192.168.6.162/dav");
+        assertEquals("192.168.6.162", parsed.host());
+        assertEquals("dav", parsed.path());
+        assertFalse(parsed.secure());
+        assertEquals("dav", NetDiskAddress.mergeRoot(parsed.path(), ""));
+    }
+
     /** 裸主机与「主机:端口」两种常见写法仍要工作。 */
     @Test
     public void acceptsBareHostAndHostWithPort() {

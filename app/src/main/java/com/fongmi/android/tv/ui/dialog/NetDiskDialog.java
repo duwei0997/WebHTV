@@ -330,9 +330,10 @@ public final class NetDiskDialog {
             Task.execute(() -> {
                 String message;
                 try {
-                    // 列一次目录比单纯建连更能反映「真的能用」：建连成功但路径/共享
-                    // 写错时，只有列举会暴露出来。
-                    NetDiskSession.get().list(draft, draft.getRoot());
+                    // path 是相对账号根目录的路径；空串即账号 root。
+                    // draft.getRoot() 已在 WebDAV base、SMB share 与 FTP resolve 中包含，
+                    // 再传一次会把根目录重复拼接（例如 /dav/dav/）。
+                    NetDiskSession.get().list(draft, "");
                     message = context.getString(R.string.net_disk_test_ok);
                 } catch (Exception e) {
                     message = context.getString(R.string.net_disk_connect_failed, describe(e));
