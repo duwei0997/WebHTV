@@ -6360,20 +6360,27 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     protected void onSurfaceAttached() {
         logVideoFrame("onSurfaceAttached before");
         applyResizeMode(getScale());
-        applyHorizontalMirror();
+        syncHorizontalMirror();
         logVideoFrame("onSurfaceAttached after");
     }
 
     private void toggleHorizontalMirror() {
-        mHorizontalMirror = !mHorizontalMirror;
-        applyHorizontalMirror();
-        mBinding.control.action.mirror.setSelected(mHorizontalMirror);
-        mBinding.control.action.mirror.setText(mHorizontalMirror ? R.string.play_mirror_on : R.string.play_mirror);
+        if (service() == null || !isOwner() || !player().isExo()) return;
+        mHorizontalMirror = !player().isHorizontalMirror();
+        player().setHorizontalMirror(mHorizontalMirror);
+        updateHorizontalMirrorAction();
     }
 
-    private void applyHorizontalMirror() {
-        View surface = mBinding.exo.getVideoSurfaceView();
-        if (surface != null) surface.setScaleX(mHorizontalMirror ? -1f : 1f);
+    private void syncHorizontalMirror() {
+        mHorizontalMirror = service() != null && player().isHorizontalMirror();
+        updateHorizontalMirrorAction();
+    }
+
+    private void updateHorizontalMirrorAction() {
+        mBinding.control.action.mirror.setVisibility(service() != null && player().isExo()
+                && PlayerButtonSetting.isVisible(PlayerButtonSetting.MIRROR) ? View.VISIBLE : View.GONE);
+        mBinding.control.action.mirror.setSelected(mHorizontalMirror);
+        mBinding.control.action.mirror.setText(mHorizontalMirror ? R.string.play_mirror_on : R.string.play_mirror);
     }
 
     @Override

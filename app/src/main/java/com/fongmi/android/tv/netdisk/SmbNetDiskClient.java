@@ -14,6 +14,7 @@ import com.hierynomus.smbj.session.Session;
 import com.hierynomus.smbj.share.DiskShare;
 
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -129,6 +130,97 @@ public final class SmbNetDiskClient implements NetDiskClient {
         synchronized (lock) {
             return share.getFileInformation(resolve(path)).getStandardInformation().getEndOfFile();
         }
+    }
+
+    @Override
+    public void copy(String source, String target, boolean directory) throws Exception {
+        String from = NetDiskFileOperations.checkedPath(source, '\\');
+        String to = NetDiskFileOperations.checkedPath(target, '\\');
+        NetDiskFileOperations.validateTransfer(from, to, directory, '\\');
+        // Never reconnect/close the cached playback session during a write.
+        try (SmbNetDiskClient worker = new SmbNetDiskClient(account)) {
+            worker.connect();
+            worker.copyTree(from, to, directory);
+        }
+    }
+
+    private List<FileIdBothDirectoryInformation> mutationChildren(String path) throws Exception {
+        List<FileIdBothDirectoryInformation> entries = share.list(resolve(path));
+        if (entries.size() > MAX_ENTRIES) throw new IllegalStateException("目录超过递归操作上限");
+        for (FileIdBothDirectoryInformation info : entries) {
+            String name = info.getFileName();
+            if (".".equals(name) || "..".equals(name)) continue;
+            NetDiskFileOperations.checkedName(name, '\\');
+            if ((info.getFileAttributes() & FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT.getValue()) != 0)
+                throw new IllegalStateException("递归操作不跟随重解析点: " + name);
+        }
+        return entries;
+    }
+
+    private void copyTree(String source, String target, boolean directory) throws Exception {
+        if (directory) {
+            List<FileIdBothDirectoryInformation> children = mutationChildren(source);
+            // FILE_CREATE, not mkdir/open-if: an existing folder must fail as well.
+            try (com.hierynomus.smbj.share.Directory created = share.openDirectory(resolve(target),
+                    EnumSet.of(AccessMask.GENERIC_WRITE), null, SMB2ShareAccess.ALL,
+                    SMB2CreateDisposition.FILE_CREATE,
+                    EnumSet.of(SMB2CreateOptions.FILE_DIRECTORY_FILE))) { }
+            for (FileIdBothDirectoryInformation info : children) {
+                String name = info.getFileName();
+                if (".".equals(name) || "..".equals(name)) continue;
+                boolean childDirectory = (info.getFileAttributes() & FileAttributes.FILE_ATTRIBUTE_DIRECTORY.getValue()) != 0;
+                copyTree(source + "\\" + name, target + "\\" + name, childDirectory);
+            }
+        } else {
+            try (com.hierynomus.smbj.share.File from = share.openFile(resolve(source),
+                    EnumSet.of(AccessMask.GENERIC_READ), null, SMB2ShareAccess.ALL,
+                    SMB2CreateDisposition.FILE_OPEN, EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE));
+                 com.hierynomus.smbj.share.File to = share.openFile(resolve(target),
+                    EnumSet.of(AccessMask.GENERIC_WRITE), null, SMB2ShareAccess.ALL,
+                    SMB2CreateDisposition.FILE_CREATE, EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE));
+                 InputStream in = from.getInputStream(); OutputStream out = to.getOutputStream()) {
+                byte[] buffer = new byte[64 * 1024];
+                int count;
+                while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+            }
+        }
+    }
+
+    @Override
+    public void move(String source, String target, boolean directory) throws Exception {
+        String from = NetDiskFileOperations.checkedPath(source, '\\');
+        String to = NetDiskFileOperations.checkedPath(target, '\\');
+        NetDiskFileOperations.validateTransfer(from, to, directory, '\\');
+        try (SmbNetDiskClient worker = new SmbNetDiskClient(account)) {
+            worker.connect();
+            try (com.hierynomus.smbj.share.DiskEntry entry = worker.share.open(worker.resolve(from),
+                    EnumSet.of(AccessMask.DELETE), null, SMB2ShareAccess.ALL,
+                    SMB2CreateDisposition.FILE_OPEN, EnumSet.noneOf(SMB2CreateOptions.class))) {
+                entry.rename(worker.resolve(to), false);
+            }
+        }
+    }
+
+    @Override
+    public void delete(String path, boolean directory) throws Exception {
+        String relative = NetDiskFileOperations.checkedPath(path, '\\');
+        if (relative.isEmpty()) throw new IllegalArgumentException("禁止删除账号根");
+        try (SmbNetDiskClient worker = new SmbNetDiskClient(account)) {
+            worker.connect();
+            worker.deleteTree(relative, directory);
+        }
+    }
+
+    private void deleteTree(String path, boolean directory) throws Exception {
+        if (!directory) { share.rm(resolve(path)); return; }
+        List<FileIdBothDirectoryInformation> children = mutationChildren(path);
+        for (FileIdBothDirectoryInformation info : children) {
+            String name = info.getFileName();
+            if (".".equals(name) || "..".equals(name)) continue;
+            boolean childDirectory = (info.getFileAttributes() & FileAttributes.FILE_ATTRIBUTE_DIRECTORY.getValue()) != 0;
+            deleteTree(path + "\\" + name, childDirectory);
+        }
+        share.rmdir(resolve(path), false);
     }
 
     private String resolve(String path) {

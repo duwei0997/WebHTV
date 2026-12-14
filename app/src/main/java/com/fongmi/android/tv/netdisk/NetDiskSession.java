@@ -62,6 +62,24 @@ public final class NetDiskSession implements Closeable {
         return created;
     }
 
+    /**
+     * 为后台写操作创建独占连接；调用方负责关闭，绝不放入播放连接缓存。
+     * 连接失败也关闭半成品，避免影响正在播放的客户端。
+     */
+    public NetDiskClient openIndependent(NetDiskAccount account) throws Exception {
+        if (account == null || !account.isUsable()) throw new IllegalArgumentException("账号信息不完整");
+        NetDiskAccount ready = account.getPassword().isEmpty()
+                ? NetDiskCredentialStore.withPassword(account) : account;
+        NetDiskClient created = create(ready);
+        try {
+            created.connect();
+            return created;
+        } catch (Exception e) {
+            closeQuietly(created);
+            throw e;
+        }
+    }
+
     /** 丢弃某个账号的连接，改配置或断开时调用。 */
     public void invalidate(String accountId) {
         if (accountId == null) return;

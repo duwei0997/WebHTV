@@ -57,26 +57,11 @@ public final class WebDavNetDiskClient implements NetDiskClient {
     }
 
     private String url(String path) {
-        // base 里已经含账号根目录，所以这里必须传相对根目录的路径。调用方（面板打开账号时）
-        // 传的却是从根算起的完整路径，叠加后变成 /dav/影视/dav/影视/，服务端回 404——
-        // 用户看到「点进去显示无法访问」。把重复的那段剥掉，让两种调用方式都对。
-        String relative = NetDiskAddress.stripRoot(path, account.getRoot());
-        StringBuilder builder = new StringBuilder(base);
-        for (String segment : NetDiskCodec.split(relative, NetDiskType.WEBDAV.separator())) {
-            builder.append('/').append(NetDiskCodec.encodeSegment(segment));
-        }
-        // 目录要带结尾斜杠，否则不少服务端会 301 到别处或返回 404。
-        if (!relative.isEmpty() && !relative.endsWith(String.valueOf(NetDiskType.WEBDAV.separator()))) builder.append('/');
-        return builder.toString();
+        return relativeUrl(path == null ? "" : path, true);
     }
 
     private String fileUrl(String path) {
-        String relative = NetDiskAddress.stripRoot(path, account.getRoot());
-        StringBuilder builder = new StringBuilder(base);
-        for (String segment : NetDiskCodec.split(relative, NetDiskType.WEBDAV.separator())) {
-            builder.append('/').append(NetDiskCodec.encodeSegment(segment));
-        }
-        return builder.toString();
+        return relativeUrl(path == null ? "" : path, false);
     }
 
     @Override
@@ -84,6 +69,55 @@ public final class WebDavNetDiskClient implements NetDiskClient {
         // PROPFIND 根目录就是最轻的探活方式，顺带验证凭据；只认 207/200。
         List<DavResource> resources = sardine.list(base + "/", 1);
         if (resources == null) throw new IllegalStateException("服务器没有返回目录内容");
+    }
+
+    private String relativeUrl(String path, boolean directory) {
+        String relative = NetDiskFileOperations.checkedPath(path, '/');
+        StringBuilder builder = new StringBuilder(base);
+        for (String segment : NetDiskCodec.split(relative, '/')) builder.append('/').append(NetDiskCodec.encodeSegment(segment));
+        if (directory && builder.charAt(builder.length() - 1) != '/') builder.append('/');
+        return builder.toString();
+    }
+
+    @Override
+    public void copy(String source, String target, boolean directory) throws Exception {
+        String from = NetDiskFileOperations.checkedPath(source, '/');
+        String to = NetDiskFileOperations.checkedPath(target, '/');
+        NetDiskFileOperations.validateTransfer(from, to, directory, '/');
+        String src = relativeUrl(from, directory);
+        String dst = relativeUrl(to, directory);
+        write("COPY", src, dst, directory);
+    }
+
+    @Override
+    public void move(String source, String target, boolean directory) throws Exception {
+        String from = NetDiskFileOperations.checkedPath(source, '/');
+        String to = NetDiskFileOperations.checkedPath(target, '/');
+        NetDiskFileOperations.validateTransfer(from, to, directory, '/');
+        write("MOVE", relativeUrl(from, directory), relativeUrl(to, directory), false);
+    }
+
+    @Override
+    public void delete(String path, boolean directory) throws Exception {
+        String relative = NetDiskFileOperations.checkedPath(path, '/');
+        if (relative.isEmpty()) throw new IllegalArgumentException("禁止删除账号根");
+        // RFC 4918 DELETE on a collection recursively deletes its members.
+        write("DELETE", relativeUrl(relative, directory), null, false);
+    }
+
+    private void write(String method, String source, String destination, boolean directoryCopy) throws Exception {
+        okhttp3.Request.Builder builder = new okhttp3.Request.Builder().url(source).method(method, null);
+        if (!authorization.isEmpty()) builder.header("Authorization", authorization);
+        if (destination != null) builder.header("Destination", destination).header("Overwrite", "F");
+        if ("COPY".equals(method) && directoryCopy) builder.header("Depth", "infinity");
+        // Never replay a destructive verb at an unexpected redirect destination.
+        OkHttpClient writer = http.newBuilder().followRedirects(false).followSslRedirects(false).build();
+        try (okhttp3.Response response = writer.newCall(builder.build()).execute()) {
+            int code = response.code();
+            // 207 is partial failure, even though it belongs to HTTP's 2xx class.
+            if (code != 201 && code != 204 && !("DELETE".equals(method) && code == 200))
+                throw new IllegalStateException("WebDAV " + method + " 失败: HTTP " + code);
+        }
     }
 
     @Override
@@ -111,8 +145,8 @@ public final class WebDavNetDiskClient implements NetDiskClient {
 
     private boolean samePath(String resourcePath, String target) {
         String left = NetDiskCodec.normalize(resourcePath, '/');
-        String right = NetDiskCodec.normalize(target, '/');
-        return left.equals(right) || left.endsWith("/" + right);
+        String right = NetDiskCodec.normalize(account.getRoot().isEmpty() ? target : account.getRoot() + "/" + target, '/');
+        return left.equals(right);
     }
 
     @Override

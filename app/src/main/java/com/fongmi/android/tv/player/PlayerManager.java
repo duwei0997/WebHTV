@@ -239,6 +239,7 @@ public class PlayerManager implements ParseCallback {
     private Object audioFocusRequest;
 
     private boolean initTrack;
+    private boolean horizontalMirror;
     private boolean videoEffectsActive;
     private boolean videoEffectsDirty;
     private boolean lutAppliedForItem;
@@ -1014,6 +1015,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public boolean requiresTextureRenderForLut() {
+        if (isExo() && horizontalMirror) return true;
         return isExo()
                 && LutSetting.isEnabled()
                 && canWarmLutPipeline()
@@ -5377,8 +5379,24 @@ public class PlayerManager implements ParseCallback {
         return switch (type) {
             case PlayerSetting.IJK -> new IjkPlayerEngine(decode, listener);
             case PlayerSetting.MPV -> new MpvPlayerEngine(decode, listener, this::onMpvVideoSizeProbed);
-            default -> new ExoPlayerEngine(decode, listener);
+            default -> new ExoPlayerEngine(decode, listener, horizontalMirror);
         };
+    }
+
+    public boolean isHorizontalMirror() {
+        return horizontalMirror && isExo();
+    }
+
+    /** Session-only video processing; saved render/decode preferences remain untouched. */
+    public void setHorizontalMirror(boolean enabled) {
+        if (engine == null || horizontalMirror == enabled) return;
+        if (!isExo()) return;
+        horizontalMirror = enabled;
+        PlaybackTrace.log("video-mirror", getPlaybackTraceId(), "request enabled=%s player=%d", enabled, playerType);
+        if (engine instanceof ExoPlayerEngine exo) {
+            exo.setHorizontalMirror(enabled);
+            rebuildAndRestartExo(enabled ? "mirror-on" : "mirror-off");
+        }
     }
 
     public void browse(PlaySpec spec) {

@@ -30,6 +30,24 @@ public interface NetDiskClient extends Closeable {
     /** 取文件长度；取不到时返回 -1。 */
     long length(String path) throws Exception;
 
+    /**
+     * 账号 root 内的相对路径；不覆盖已有目标。目录包含所有后代。
+     * 写操作应使用 NetDiskSession.openIndependent() 创建的独占客户端，在后台执行。
+     */
+    default void copy(String source, String target, boolean directory) throws Exception {
+        throw new UnsupportedOperationException("此客户端不支持复制");
+    }
+
+    /** 同账号原生移动；失败时不通过 copy/delete 回退。 */
+    default void move(String source, String target, boolean directory) throws Exception {
+        throw new UnsupportedOperationException("此客户端不支持移动");
+    }
+
+    /** 删除文件或递归删除目录，禁止删除账号根。 */
+    default void delete(String path, boolean directory) throws Exception {
+        throw new UnsupportedOperationException("此客户端不支持删除");
+    }
+
     /** 连通性自检，用于「测试连接」按钮。 */
     void connect() throws Exception;
 

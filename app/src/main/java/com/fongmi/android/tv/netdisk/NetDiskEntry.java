@@ -47,14 +47,63 @@ public final class NetDiskEntry {
         return !directory && NetDiskCodec.isMediaName(name);
     }
 
-    /**
-     * 排序键：目录优先，然后按名称不区分大小写。
-     *
-     * <p>与本地文件浏览 {@code Path.sort} 的观感保持一致，避免同一用户在两处看到不同顺序。
-     */
+    /** 图片项由网盘图片查看页处理。 */
+    public boolean isImage() {
+        if (directory) return false;
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        return lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png")
+                || lower.endsWith(".webp") || lower.endsWith(".gif") || lower.endsWith(".bmp");
+    }
+
+    /** 目录在前，再按自然数字顺序比较名称；数值段用长度比较避免整型溢出。 */
     public int compareTo(NetDiskEntry other) {
         if (other == null) return -1;
         if (directory != other.directory) return directory ? -1 : 1;
-        return name.toLowerCase(java.util.Locale.ROOT).compareTo(other.name.toLowerCase(java.util.Locale.ROOT));
+        return compareNatural(name, other.name);
+    }
+
+    private static boolean isDigit(char value) {
+        return value >= '0' && value <= '9';
+    }
+
+    private static int compareNatural(String left, String right) {
+        int a = 0;
+        int b = 0;
+        while (a < left.length() && b < right.length()) {
+            char ca = left.charAt(a);
+            char cb = right.charAt(b);
+            if (isDigit(ca) && isDigit(cb)) {
+                int endA = a;
+                int endB = b;
+                while (endA < left.length() && isDigit(left.charAt(endA))) endA++;
+                while (endB < right.length() && isDigit(right.charAt(endB))) endB++;
+                int significantA = a;
+                int significantB = b;
+                while (significantA < endA && left.charAt(significantA) == '0') significantA++;
+                while (significantB < endB && right.charAt(significantB) == '0') significantB++;
+                int lengthA = endA - significantA;
+                int lengthB = endB - significantB;
+                if (lengthA != lengthB) return lengthA < lengthB ? -1 : 1;
+                for (int i = 0; i < lengthA; i++) {
+                    char da = left.charAt(significantA + i);
+                    char db = right.charAt(significantB + i);
+                    if (da != db) return da < db ? -1 : 1;
+                }
+                int zerosA = significantA - a;
+                int zerosB = significantB - b;
+                if (zerosA != zerosB) return zerosA < zerosB ? -1 : 1;
+                a = endA;
+                b = endB;
+                continue;
+            }
+            char lowerA = Character.toLowerCase(ca);
+            char lowerB = Character.toLowerCase(cb);
+            if (lowerA != lowerB) return lowerA < lowerB ? -1 : 1;
+            a++;
+            b++;
+        }
+        if (a < left.length()) return 1;
+        if (b < right.length()) return -1;
+        return 0;
     }
 }

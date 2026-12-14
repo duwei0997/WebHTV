@@ -6060,18 +6060,21 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     @Override
     protected void onSurfaceAttached() {
         applyResizeMode(getScale());
-        applyHorizontalMirror();
+        syncHorizontalMirror();
     }
 
     private void toggleHorizontalMirror() {
-        mHorizontalMirror = !mHorizontalMirror;
-        applyHorizontalMirror();
+        if (service() == null || !isOwner() || !player().isExo()) return;
+        mHorizontalMirror = !player().isHorizontalMirror();
+        player().setHorizontalMirror(mHorizontalMirror);
         mBinding.control.action.mirror.setSelected(mHorizontalMirror);
     }
 
-    private void applyHorizontalMirror() {
-        View surface = mBinding.exo.getVideoSurfaceView();
-        if (surface != null) surface.setScaleX(mHorizontalMirror ? -1f : 1f);
+    private void syncHorizontalMirror() {
+        mHorizontalMirror = service() != null && player().isHorizontalMirror();
+        mBinding.control.action.mirror.setVisibility(service() != null && player().isExo()
+                && PlayerButtonSetting.isVisible(PlayerButtonSetting.MIRROR) ? View.VISIBLE : View.GONE);
+        mBinding.control.action.mirror.setSelected(mHorizontalMirror);
     }
 
     @Override

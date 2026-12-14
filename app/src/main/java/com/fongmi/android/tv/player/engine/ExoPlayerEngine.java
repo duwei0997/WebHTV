@@ -6,6 +6,7 @@ import android.os.Build;
 
 import androidx.media3.common.C;
 import androidx.media3.common.Effect;
+import androidx.media3.effect.ScaleAndRotateTransformation;
 import androidx.media3.common.Format;
 import androidx.media3.common.MediaChapter;
 import androidx.media3.common.MediaEdition;
@@ -76,6 +77,8 @@ public class ExoPlayerEngine implements PlayerEngine {
     private int decode;
     private boolean playWhenReady;
     private boolean cacheSessionActive;
+    private boolean horizontalMirror;
+    private List<Effect> requestedVideoEffects = List.of();
     private boolean tunnelingFallbackAttempted;
     private boolean tunnelingEnabledForSession;
     private boolean decoderRuntimeEnabledForPlayer;
@@ -149,6 +152,11 @@ public class ExoPlayerEngine implements PlayerEngine {
     };
 
     public ExoPlayerEngine(int decode, Player.Listener listener) {
+        this(decode, listener, false);
+    }
+
+    public ExoPlayerEngine(int decode, Player.Listener listener, boolean horizontalMirror) {
+        this.horizontalMirror = horizontalMirror;
         this.decoderRuntimeSession = ExoDecoderRuntimeProfiles.process().newSession();
         this.compressedAudioDirectPolicy = new ExoCompressedAudioDirectPolicy(App.get());
         this.dolbyVisionPlaybackState = new ExoDolbyVisionPlaybackState();
@@ -162,15 +170,15 @@ public class ExoPlayerEngine implements PlayerEngine {
                 new ExoFrameSchedulingSessionLock(
                         frameSchedulingSettings.decision());
         this.frameSchedulingOutput = ExoDecoderRuntimeProfiles.currentOutput(
-                ExoUtil.isTunnelingEnabled(decode, false));
+                ExoUtil.isTunnelingEnabled(decode, horizontalMirror));
         MediaSourceFactory.acquireCacheSession();
-        this.assSession = ExoAssSession.createIfEnabled(App.get(), ExoUtil.isTunnelingEnabled(decode, false));
+        this.assSession = ExoAssSession.createIfEnabled(App.get(), ExoUtil.isTunnelingEnabled(decode, horizontalMirror));
         this.subtitleSession = new ExoSubtitleSession();
         try {
             this.player = ExoUtil.buildPlayer(
                     decode,
                     listener,
-                    false,
+                    horizontalMirror,
                     decoderRuntimeSession,
                     frameSchedulingSettings,
                     dolbyVisionPlaybackState,
@@ -188,9 +196,10 @@ public class ExoPlayerEngine implements PlayerEngine {
         this.preCache = new PreCache();
         this.attemptedFormats = new HashSet<>();
         this.decode = decode;
-        this.tunnelingEnabledForSession = ExoUtil.isTunnelingEnabled(decode, false);
+        this.tunnelingEnabledForSession = ExoUtil.isTunnelingEnabled(decode, horizontalMirror);
         this.firstFrameRendered = false;
         this.player.addListener(tunnelingWatchdogListener);
+        if (horizontalMirror) applyVideoEffects();
     }
 
     @Override
@@ -245,7 +254,7 @@ public class ExoPlayerEngine implements PlayerEngine {
         subtitleSession.release();
         player.release();
         PlaybackTrace.log("player-engine", getPlaybackTraceId(), "rebuild decode=%d", decode);
-        tunnelingEnabledForSession = ExoUtil.isTunnelingEnabled(decode, tunnelingFallbackAttempted);
+        tunnelingEnabledForSession = ExoUtil.isTunnelingEnabled(decode, tunnelingFallbackAttempted || horizontalMirror);
         decoderRuntimeEnabledForPlayer =
                 PlaybackPerformanceSetting.isAuto(PlayerSetting.EXO);
         dv7Hdr10FallbackEnabledForPlayer =
@@ -257,7 +266,7 @@ public class ExoPlayerEngine implements PlayerEngine {
         player = ExoUtil.buildPlayer(
                 decode,
                 listener,
-                tunnelingFallbackAttempted,
+                tunnelingFallbackAttempted || horizontalMirror,
                 decoderRuntimeSession,
                 schedulingSettings,
                 dolbyVisionPlaybackState,
@@ -268,6 +277,8 @@ public class ExoPlayerEngine implements PlayerEngine {
         frameSchedulingSessionLock.onRendererRebuilt(
                 schedulingSettings.decision());
         player.addListener(tunnelingWatchdogListener);
+        requestedVideoEffects = List.of();
+        if (horizontalMirror) applyVideoEffects();
         return player;
     }
 
@@ -668,8 +679,23 @@ public class ExoPlayerEngine implements PlayerEngine {
                     player.getCurrentPosition(),
                     format == null ? "unknown" : format.width + "x" + format.height + "/" + format.sampleMimeType);
         }
-        player.setVideoEffects(effects);
-        com.fongmi.android.tv.player.exo.ExoDiagnosticCollector.effects(player, effects);
+        requestedVideoEffects = effects == null ? List.of() : new ArrayList<>(effects);
+        applyVideoEffects();
+    }
+
+    /** Keeps the mirror independent of LUT updates and clears. Never transforms subtitles/UI. */
+    public void setHorizontalMirror(boolean enabled) {
+        horizontalMirror = enabled;
+        // The manager rebuilds before applying when a tunneled renderer is active.
+        if (!tunnelingEnabledForSession) applyVideoEffects();
+    }
+
+    private void applyVideoEffects() {
+        List<Effect> combined = new ArrayList<>(requestedVideoEffects);
+        if (horizontalMirror) combined.add(new ScaleAndRotateTransformation.Builder().setScale(-1f, 1f).build());
+        player.setVideoEffects(combined);
+        com.fongmi.android.tv.player.exo.ExoDiagnosticCollector.effects(player, combined);
+        PlaybackTrace.log("video-mirror", getPlaybackTraceId(), "exo mirror=%s effects=%d", horizontalMirror, combined.size());
     }
 
     @Override

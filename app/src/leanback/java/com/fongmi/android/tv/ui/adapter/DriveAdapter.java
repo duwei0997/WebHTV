@@ -1,6 +1,7 @@
 package com.fongmi.android.tv.ui.adapter;
 
 import android.view.LayoutInflater;
+import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
@@ -10,7 +11,9 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.AdapterDriveBinding;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 全屏网盘页的列表适配器。账号与目录条目统一成 Item，图标按是否目录区分。
@@ -39,6 +42,8 @@ public class DriveAdapter extends RecyclerView.Adapter<DriveAdapter.ViewHolder> 
 
     private final OnClickListener listener;
     private final List<Item> items = new ArrayList<>();
+    private final Set<String> selectedPaths = new HashSet<>();
+    private boolean selectionMode;
 
     public DriveAdapter(OnClickListener listener) {
         this.listener = listener;
@@ -47,6 +52,25 @@ public class DriveAdapter extends RecyclerView.Adapter<DriveAdapter.ViewHolder> 
     public void addAll(List<Item> list) {
         items.clear();
         items.addAll(list);
+        notifyDataSetChanged();
+    }
+
+    public Item getItem(int position) {
+        return position >= 0 && position < items.size() ? items.get(position) : null;
+    }
+
+    public List<Item> getItems() {
+        return new ArrayList<>(items);
+    }
+
+    public void setSelectedPaths(Set<String> paths) {
+        selectedPaths.clear();
+        if (paths != null) selectedPaths.addAll(paths);
+        notifyDataSetChanged();
+    }
+
+    public void setSelectionMode(boolean enabled) {
+        selectionMode = enabled;
         notifyDataSetChanged();
     }
 
@@ -62,6 +86,10 @@ public class DriveAdapter extends RecyclerView.Adapter<DriveAdapter.ViewHolder> 
         // 文件夹图标由左侧 image 统一呈现，名字里不再拼 emoji，避免一大一小两个图标。
         holder.binding.name.setText(item.label);
         holder.binding.image.setImageResource(item.directory ? R.drawable.ic_folder : R.drawable.ic_file);
+        String path = item.ref instanceof com.fongmi.android.tv.netdisk.NetDiskEntry
+                ? ((com.fongmi.android.tv.netdisk.NetDiskEntry) item.ref).getPath() : null;
+        holder.binding.check.setVisibility(path == null || !selectionMode ? View.GONE : View.VISIBLE);
+        holder.binding.check.setChecked(path != null && selectedPaths.contains(path));
         // marquee 只在 view 处于 selected 状态才滚动。跟随遥控器焦点：
         // 条目被选中时名字开始滚动、选走即停，符合 TV 上的操作预期。
         holder.binding.name.setSelected(holder.itemView.hasFocus());

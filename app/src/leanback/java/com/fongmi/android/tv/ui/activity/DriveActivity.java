@@ -1,6 +1,9 @@
 package com.fongmi.android.tv.ui.activity;
 
+import android.content.Context;
+import android.content.Intent;
 import android.os.Bundle;
+import android.view.KeyEvent;
 
 import androidx.viewbinding.ViewBinding;
 
@@ -11,6 +14,7 @@ import com.fongmi.android.tv.netdisk.NetDiskAccount;
 import com.fongmi.android.tv.netdisk.NetDiskCodec;
 import com.fongmi.android.tv.netdisk.NetDiskCredentialStore;
 import com.fongmi.android.tv.netdisk.NetDiskEntry;
+import com.fongmi.android.tv.netdisk.NetDiskFileOperations;
 import com.fongmi.android.tv.netdisk.NetDiskSession;
 import com.fongmi.android.tv.netdisk.NetDiskUrl;
 import com.fongmi.android.tv.server.Server;
@@ -22,26 +26,33 @@ import com.fongmi.android.tv.utils.Task;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
-/**
- * TV 端全屏网盘页。样式参考 TVBox 的 DriveActivity：顶部标题 + 添加按钮 + 文件列表。
- *
- * <p>底层全部复用项目现成的 netdisk 包：账号清单与密码加密存储、列目录、播放代理地址，
- * 本页只负责 TV 全屏交互（焦点列表、返回导航）。
- */
+/** TV 端全屏网盘浏览与管理页。 */
 public class DriveActivity extends BaseActivity implements DriveAdapter.OnClickListener {
+
+    private static final Object CLIPBOARD_LOCK = new Object();
+    private static String clipboardAccountId = "";
+    private static List<NetDiskEntry> clipboard = new ArrayList<>();
+    private static boolean clipboardCut;
 
     private ActivityDriveBinding mBinding;
     private DriveAdapter mAdapter;
-
-    /** 当前浏览的账号；为 null 时显示已保存的账号列表。 */
     private NetDiskAccount browsing;
     private String currentPath = "";
     private boolean loading;
+    private boolean selectionMode;
+    private boolean operationBusy;
+    private long generation;
+    private final Set<String> selectedPaths = new HashSet<>();
+    private final Map<String, String> focusedPathByDirectory = new HashMap<>();
 
-    public static void start(android.content.Context context) {
-        context.startActivity(new android.content.Intent(context, DriveActivity.class));
+    public static void start(Context context) {
+        context.startActivity(new Intent(context, DriveActivity.class));
     }
 
     @Override
@@ -54,14 +65,33 @@ public class DriveActivity extends BaseActivity implements DriveAdapter.OnClickL
         mBinding.recycler.setHasFixedSize(true);
         mBinding.recycler.setAdapter(mAdapter = new DriveAdapter(this));
         mBinding.add.setOnClickListener(v -> NetDiskDialog.showAdd(this, this::showAccounts));
+        mBinding.path.setOnClickListener(v -> showFullPath());
         showAccounts();
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0
+                && event.getKeyCode() == KeyEvent.KEYCODE_MENU) {
+            openManagementMenu();
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     // ------------------------------------------------------------------ 账号列表
 
     private void showAccounts() {
+        clearClipboard();
+        generation++;
         browsing = null;
         currentPath = "";
+        loading = false;
+        selectionMode = false;
+        selectedPaths.clear();
+        focusedPathByDirectory.clear();
+        mAdapter.setSelectionMode(false);
+        mAdapter.setSelectedPaths(selectedPaths);
         mBinding.title.setText(R.string.net_disk_title);
         List<DriveAdapter.Item> list = new ArrayList<>();
         for (NetDiskAccount account : NetDiskCredentialStore.get().getAccounts()) {
@@ -75,49 +105,91 @@ public class DriveActivity extends BaseActivity implements DriveAdapter.OnClickL
 
     // ------------------------------------------------------------------ 目录浏览
 
-    private void load(String path) {
-        if (browsing == null || loading) return;
-        currentPath = path == null ? "" : path;
+    private void load(String requestedPath) {
+        final NetDiskAccount account = browsing;
+        if (account == null) return;
+        final String previousPath = currentPath;
+        final char separator = account.getType().separator();
+        final String path = NetDiskCodec.normalize(requestedPath, separator);
+        final long requestGeneration = ++generation;
         loading = true;
         mBinding.path.setText(getString(R.string.net_disk_loading));
         Task.execute(() -> {
-            try {
-                List<NetDiskEntry> entries = NetDiskSession.get().list(browsing, currentPath);
+            try (com.fongmi.android.tv.netdisk.NetDiskClient client = NetDiskSession.get().openIndependent(account)) {
+                List<NetDiskEntry> result = client.list(path);
+                List<NetDiskEntry> snapshot = new ArrayList<>(result);
                 App.post(() -> {
+                    if (isFinishing() || requestGeneration != generation || browsing == null
+                            || !account.getId().equals(browsing.getId())) return;
                     loading = false;
+                    currentPath = path;
                     mBinding.title.setText(R.string.net_disk_browse);
-                    mBinding.path.setText(browsing.getDisplayName() + " / " + currentPath);
-                    List<DriveAdapter.Item> list = new ArrayList<>();
-                    for (NetDiskEntry entry : entries) {
-                        list.add(new DriveAdapter.Item(entry.getName(), entry.isDirectory() ? "" : formatSize(entry.getSize()), entry.isDirectory(), entry));
+                    mBinding.path.setText(account.getDisplayName() + (path.isEmpty() ? "" : " / " + path));
+                    List<DriveAdapter.Item> items = new ArrayList<>();
+                    for (NetDiskEntry entry : snapshot) {
+                        items.add(new DriveAdapter.Item(entry.getName(), entry.isDirectory() ? "" : formatSize(entry.getSize()), entry.isDirectory(), entry));
                     }
-                    mAdapter.addAll(list);
-                    mBinding.recycler.setSelectedPosition(0);
+                    mAdapter.addAll(items);
+                    mAdapter.setSelectedPaths(selectedPaths);
+                    if (selectionMode) updateTitleSelectionCount();
+                    restoreFocus(path, snapshot);
                 });
-            } catch (Exception e) {
+            } catch (Exception error) {
                 App.post(() -> {
+                    if (isFinishing() || requestGeneration != generation || browsing == null
+                            || !account.getId().equals(browsing.getId())) return;
                     loading = false;
-                    NetDiskSession.get().invalidate(browsing.getId());
-                    mBinding.path.setText("");
-                    Notify.show(getString(R.string.net_disk_connect_failed, describe(e)));
+                    mBinding.path.setText(account.getDisplayName() + (previousPath.isEmpty() ? "" : " / " + previousPath));
+                    Notify.show(getString(R.string.net_disk_connect_failed, describe(error)));
                 });
             }
         });
     }
 
-    // ------------------------------------------------------------------ 点击
+    private String accountRoot(NetDiskAccount account) {
+        // The client resolves the configured account root internally; the UI always starts
+        // from the account-relative empty path for SMB, WebDAV and FTP alike.
+        return "";
+    }
+
+    private void restoreFocus(String path, List<NetDiskEntry> entries) {
+        String wanted = focusedPathByDirectory.get(path);
+        int position = 0;
+        if (wanted != null) {
+            for (int i = 0; i < entries.size(); i++) {
+                if (wanted.equals(entries.get(i).getPath())) {
+                    position = i;
+                    break;
+                }
+            }
+        }
+        mBinding.recycler.setSelectedPosition(position);
+    }
+
+    // ------------------------------------------------------------------ 条目动作
 
     @Override
     public void onItemClick(DriveAdapter.Item item) {
-        if (item.ref == null) return;
+        if (item == null || item.ref == null || loading) return;
         if (browsing == null) {
             browsing = (NetDiskAccount) item.ref;
-            load(browsing.getRoot());
+            clearClipboardForAccountChange(browsing.getId());
+            mAdapter.addAll(new ArrayList<>());
+            load(accountRoot(browsing));
             return;
         }
         NetDiskEntry entry = (NetDiskEntry) item.ref;
+        if (selectionMode) {
+            toggleSelection(entry);
+            return;
+        }
         if (entry.isDirectory()) {
+            focusedPathByDirectory.put(currentPath, entry.getPath());
             load(entry.getPath());
+            return;
+        }
+        if (entry.isImage()) {
+            openImages(entry);
             return;
         }
         if (!entry.isPlayable()) {
@@ -132,21 +204,279 @@ public class DriveActivity extends BaseActivity implements DriveAdapter.OnClickL
         VideoActivity.start(this, url);
     }
 
+    private void openImages(NetDiskEntry entry) {
+        ArrayList<String> paths = new ArrayList<>();
+        ArrayList<String> names = new ArrayList<>();
+        int index = 0;
+        for (DriveAdapter.Item item : mAdapter.getItems()) {
+            if (!(item.ref instanceof NetDiskEntry)) continue;
+            NetDiskEntry candidate = (NetDiskEntry) item.ref;
+            if (!candidate.isImage()) continue;
+            if (candidate.getPath().equals(entry.getPath())) index = paths.size();
+            paths.add(candidate.getPath());
+            names.add(candidate.getName());
+        }
+        NetDiskImageActivity.start(this, browsing.getId(), paths, names, index);
+    }
+
     @Override
     public boolean onItemLongClick(DriveAdapter.Item item) {
-        if (browsing != null || item.ref == null) return false;
-        NetDiskAccount account = (NetDiskAccount) item.ref;
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(account.getDisplayName())
-                .setItems(new CharSequence[]{getString(R.string.net_disk_edit), getString(R.string.net_disk_delete)}, (d, which) -> {
-                    if (which == 0) NetDiskDialog.showEdit(this, account, this::showAccounts);
-                    else confirmDelete(account);
-                })
-                .show();
+        if (loading) return true;
+        if (browsing == null && item != null && item.ref instanceof NetDiskAccount) {
+            NetDiskAccount account = (NetDiskAccount) item.ref;
+            new MaterialAlertDialogBuilder(this)
+                    .setTitle(account.getDisplayName())
+                    .setItems(new CharSequence[]{getString(R.string.net_disk_edit), getString(R.string.net_disk_delete)}, (d, which) -> {
+                        if (which == 0) NetDiskDialog.showEdit(this, account, this::showAccounts);
+                        else confirmDeleteAccount(account);
+                    })
+                    .show();
+        } else if (browsing != null && item != null && item.ref instanceof NetDiskEntry) {
+            openManagementMenu((NetDiskEntry) item.ref);
+        }
         return true;
     }
 
-    private void confirmDelete(NetDiskAccount account) {
+    private void openManagementMenu() {
+        if (loading) return;
+        if (browsing == null) {
+            int position = mBinding.recycler.getSelectedPosition();
+            DriveAdapter.Item focused = mAdapter.getItem(position);
+            if (focused != null) onItemLongClick(focused);
+            return;
+        }
+        int position = mBinding.recycler.getSelectedPosition();
+        DriveAdapter.Item focused = mAdapter.getItem(position);
+        openManagementMenu(focused != null && focused.ref instanceof NetDiskEntry ? (NetDiskEntry) focused.ref : null);
+    }
+
+    private void openManagementMenu(NetDiskEntry focused) {
+        final List<NetDiskEntry> chosen = selectedEntries();
+        final boolean hasSelection = !chosen.isEmpty();
+        final String targetPath = focused != null && focused.isDirectory() ? focused.getPath() : currentPath;
+        List<String> labels = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        labels.add(getString(selectionMode ? R.string.net_disk_exit_selection : R.string.net_disk_multi_select));
+        actions.add(() -> setSelectionMode(!selectionMode));
+        labels.add(getString(R.string.net_disk_select_all));
+        actions.add(this::selectAll);
+        labels.add(getString(R.string.net_disk_invert_selection));
+        actions.add(this::invertSelection);
+        labels.add(getString(R.string.net_disk_copy));
+        actions.add(() -> copyOrCut(hasSelection ? selectedEntries() : singleton(focused), false));
+        labels.add(getString(R.string.net_disk_cut));
+        actions.add(() -> copyOrCut(hasSelection ? selectedEntries() : singleton(focused), true));
+        if (clipboardForCurrentAccount().size() > 0) {
+            labels.add(getString(R.string.net_disk_paste, clipboardForCurrentAccount().size()));
+            actions.add(() -> paste(targetPath));
+        }
+        labels.add(getString(R.string.net_disk_manage_delete));
+        actions.add(() -> confirmDeleteEntries(hasSelection ? selectedEntries() : singleton(focused)));
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(focused == null ? getString(R.string.net_disk_manage) : focused.getName())
+                .setItems(labels.toArray(new CharSequence[0]), (dialog, which) -> actions.get(which).run())
+                .show();
+    }
+
+    private List<NetDiskEntry> singleton(NetDiskEntry entry) {
+        List<NetDiskEntry> result = new ArrayList<>();
+        if (entry != null) result.add(entry);
+        return result;
+    }
+
+    private void setSelectionMode(boolean enabled) {
+        selectionMode = enabled;
+        if (!enabled) selectedPaths.clear();
+        mAdapter.setSelectionMode(enabled);
+        mAdapter.setSelectedPaths(selectedPaths);
+        if (enabled) updateTitleSelectionCount();
+        else mBinding.title.setText(R.string.net_disk_browse);
+    }
+
+    private void toggleSelection(NetDiskEntry entry) {
+        if (entry == null) return;
+        if (!selectedPaths.add(entry.getPath())) selectedPaths.remove(entry.getPath());
+        mAdapter.setSelectedPaths(selectedPaths);
+        updateTitleSelectionCount();
+    }
+
+    private void selectAll() {
+        for (DriveAdapter.Item item : mAdapter.getItems()) {
+            if (item.ref instanceof NetDiskEntry) selectedPaths.add(((NetDiskEntry) item.ref).getPath());
+        }
+        setSelectionMode(true);
+    }
+
+    private void invertSelection() {
+        for (DriveAdapter.Item item : mAdapter.getItems()) {
+            if (!(item.ref instanceof NetDiskEntry)) continue;
+            String path = ((NetDiskEntry) item.ref).getPath();
+            if (!selectedPaths.add(path)) selectedPaths.remove(path);
+        }
+        setSelectionMode(true);
+    }
+
+    private void updateTitleSelectionCount() {
+        mBinding.title.setText(getString(R.string.net_disk_selection_count, selectedPaths.size()));
+    }
+
+    private List<NetDiskEntry> selectedEntries() {
+        List<NetDiskEntry> result = new ArrayList<>();
+        for (DriveAdapter.Item item : mAdapter.getItems()) {
+            if (item.ref instanceof NetDiskEntry) {
+                NetDiskEntry entry = (NetDiskEntry) item.ref;
+                if (selectedPaths.contains(entry.getPath())) result.add(entry);
+            }
+        }
+        return result;
+    }
+
+    private void copyOrCut(List<NetDiskEntry> entries, boolean cut) {
+        if (entries.isEmpty()) return;
+        synchronized (CLIPBOARD_LOCK) {
+            clipboardAccountId = browsing.getId();
+            clipboard = new ArrayList<>(entries);
+            clipboardCut = cut;
+        }
+        setSelectionMode(false);
+        Notify.show(getString(R.string.net_disk_clipboard_ready, getString(cut ? R.string.net_disk_cut : R.string.net_disk_copy), entries.size()));
+    }
+
+    private List<NetDiskEntry> clipboardForCurrentAccount() {
+        synchronized (CLIPBOARD_LOCK) {
+            if (browsing == null || !browsing.getId().equals(clipboardAccountId)) return new ArrayList<>();
+            return new ArrayList<>(clipboard);
+        }
+    }
+
+    private void removeSucceededFromClipboard(List<NetDiskEntry> succeeded) {
+        Set<String> completedPaths = new HashSet<>();
+        for (NetDiskEntry entry : succeeded) completedPaths.add(entry.getPath());
+        synchronized (CLIPBOARD_LOCK) {
+            if (browsing == null || !browsing.getId().equals(clipboardAccountId)) return;
+            List<NetDiskEntry> remaining = new ArrayList<>();
+            for (NetDiskEntry entry : clipboard) if (!completedPaths.contains(entry.getPath())) remaining.add(entry);
+            clipboard = remaining;
+            if (clipboard.isEmpty()) {
+                clipboardAccountId = "";
+                clipboardCut = false;
+            }
+        }
+    }
+
+    private boolean isClipboardCut() {
+        synchronized (CLIPBOARD_LOCK) {
+            return browsing != null && browsing.getId().equals(clipboardAccountId) && clipboardCut;
+        }
+    }
+
+    private void clearClipboard() {
+        synchronized (CLIPBOARD_LOCK) {
+            clipboardAccountId = "";
+            clipboard = new ArrayList<>();
+            clipboardCut = false;
+        }
+    }
+
+    private void clearClipboardForAccountChange(String accountId) {
+        synchronized (CLIPBOARD_LOCK) {
+            if (!accountId.equals(clipboardAccountId)) {
+                clipboardAccountId = "";
+                clipboard = new ArrayList<>();
+                clipboardCut = false;
+            }
+        }
+    }
+
+    private void paste(String targetPath) {
+        if (operationBusy) {
+            Notify.show(R.string.net_disk_operation_busy);
+            return;
+        }
+        List<NetDiskEntry> entries = clipboardForCurrentAccount();
+        if (entries.isEmpty()) return;
+        final NetDiskAccount account = browsing;
+        final char separator = account.getType().separator();
+        final boolean cut = isClipboardCut();
+        final String destination = targetPath;
+        operationBusy = true;
+        Task.execute(() -> {
+            try (com.fongmi.android.tv.netdisk.NetDiskClient client = NetDiskSession.get().openIndependent(account)) {
+                final NetDiskFileOperations.Result completed = NetDiskFileOperations.paste(client, entries, destination, separator, cut);
+                App.post(() -> {
+                    operationBusy = false;
+                    if (browsing == null || !account.getId().equals(browsing.getId())) return;
+                    if (cut && !completed.succeeded.isEmpty()) removeSucceededFromClipboard(completed.succeeded);
+                    reportResult(completed);
+                    load(currentPath);
+                });
+            } catch (Exception error) {
+                App.post(() -> operationFailed(account, error));
+            }
+        });
+    }
+
+    private void confirmDeleteEntries(List<NetDiskEntry> entries) {
+        if (entries.isEmpty()) return;
+        List<NetDiskEntry> snapshot = new ArrayList<>(entries);
+        new MaterialAlertDialogBuilder(this)
+                .setMessage(getString(R.string.net_disk_delete_entries_confirm, snapshot.size()))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok, (d, which) -> deleteEntries(snapshot))
+                .show();
+    }
+
+    private void deleteEntries(List<NetDiskEntry> entries) {
+        if (operationBusy) {
+            Notify.show(R.string.net_disk_operation_busy);
+            return;
+        }
+        final NetDiskAccount account = browsing;
+        final char separator = account.getType().separator();
+        final List<NetDiskEntry> snapshot = new ArrayList<>(entries);
+        operationBusy = true;
+        Task.execute(() -> {
+            try (com.fongmi.android.tv.netdisk.NetDiskClient client = NetDiskSession.get().openIndependent(account)) {
+                final NetDiskFileOperations.Result completed = NetDiskFileOperations.delete(client, snapshot, separator);
+                App.post(() -> {
+                    operationBusy = false;
+                    if (browsing == null || !account.getId().equals(browsing.getId())) return;
+                    for (NetDiskEntry entry : completed.succeeded) selectedPaths.remove(entry.getPath());
+                    mAdapter.setSelectedPaths(selectedPaths);
+                    if (selectionMode) updateTitleSelectionCount();
+                    reportResult(completed);
+                    load(currentPath);
+                });
+            } catch (Exception error) {
+                App.post(() -> operationFailed(account, error));
+            }
+        });
+    }
+
+    private void reportResult(NetDiskFileOperations.Result result) {
+        int success = result.succeeded == null ? 0 : result.succeeded.size();
+        int failures = result.errors == null ? 0 : result.errors.size();
+        Notify.show(getString(R.string.net_disk_operation_result, success, failures));
+    }
+
+    private void operationFailed(NetDiskAccount account, Throwable error) {
+        operationBusy = false;
+        if (browsing == null || !account.getId().equals(browsing.getId())) return;
+        Notify.show(describe(error));
+    }
+
+    private void showFullPath() {
+        if (browsing == null) return;
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.net_disk_full_path)
+                .setMessage(browsing.getDisplayName() + " / " + currentPath)
+                .setPositiveButton(android.R.string.ok, null)
+                .show();
+    }
+
+    // ------------------------------------------------------------------ 账号删除及返回
+
+    private void confirmDeleteAccount(NetDiskAccount account) {
         new MaterialAlertDialogBuilder(this)
                 .setMessage(R.string.net_disk_delete_confirm)
                 .setNegativeButton(android.R.string.cancel, null)
@@ -160,18 +490,23 @@ public class DriveActivity extends BaseActivity implements DriveAdapter.OnClickL
                 .show();
     }
 
-    // ------------------------------------------------------------------ 返回
-
     @Override
     protected void onBackInvoked() {
-        if (browsing == null) {
+        if (selectionMode) {
+            setSelectionMode(false);
+        } else if (browsing == null) {
             super.onBackInvoked();
-        } else if (!NetDiskCodec.isRoot(currentPath)) {
-            String parent = currentPath.contains(String.valueOf(browsing.getType().separator()))
-                    ? NetDiskCodec.parent(currentPath, browsing.getType().separator()) : "";
-            load(parent);
         } else {
-            showAccounts();
+            String root = accountRoot(browsing);
+            if (currentPath.equals(root)) {
+                showAccounts();
+                return;
+            }
+            String parent = NetDiskCodec.parent(currentPath, browsing.getType().separator());
+            if (!root.isEmpty() && !parent.equals(root) && !parent.startsWith(root + browsing.getType().separator())) {
+                parent = root;
+            }
+            load(parent);
         }
     }
 

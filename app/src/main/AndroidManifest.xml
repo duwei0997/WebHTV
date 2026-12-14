@@ -97,6 +97,11 @@
         </provider>
 
         <activity
+            android:name=".ui.activity.NetDiskImageActivity"
+            android:exported="false"
+            android:label="@string/net_disk_image_title" />
+
+        <activity
             android:name=".ui.activity.CrashActivity"
             android:process=":error_activity"
             android:theme="@style/Theme.Crash" />

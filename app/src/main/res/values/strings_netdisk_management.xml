@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="net_disk_manage">文件管理</string>
+    <string name="net_disk_multi_select">多选</string>
+    <string name="net_disk_select_all">全选</string>
+    <string name="net_disk_invert_selection">反选</string>
+    <string name="net_disk_exit_selection">退出多选</string>
+    <string name="net_disk_copy">复制</string>
+    <string name="net_disk_cut">剪切</string>
+    <string name="net_disk_paste">粘贴（%1$d 项）</string>
+    <string name="net_disk_selection_count">已选 %1$d 项</string>
+    <string name="net_disk_clipboard_ready">已%1$s %2$d 项，请进入目标目录后按菜单键粘贴</string>
+    <string name="net_disk_operation_busy">正在处理文件，请稍候</string>
+    <string name="net_disk_operation_result">已完成 %1$d 项，失败 %2$d 项</string>
+    <string name="net_disk_manage_delete">删除</string>
+    <string name="net_disk_delete_entries_confirm">删除这 %1$d 项文件或文件夹？</string>
+    <string name="net_disk_full_path">完整路径</string>
+</resources>

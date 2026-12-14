@@ -76,14 +76,13 @@ final class FtpNetDiskClient implements NetDiskClient {
             FtpConnection connection = shared();
             connection.connect();
             connection.login();
-            String target = path == null ? "" : path;
+            String target = NetDiskFileOperations.checkedPath(path == null ? "" : path, '/');
+            String remote = resolve(target);
             // 先试标准结构化格式 MLSD；不支持时退回 LIST。
             // MLSD 的好处是格式统一，不必猜 Unix / DOS 两种写法。
             try {
-                FtpReply mlsd = connection.command("MLSD " + quoted(target));
-                if (mlsd.isPreliminary() || mlsd.isPositive()) {
-                    return FtpListParser.parse(target, connection.readData(mlsd, MAX_LIST_BYTES));
-                }
+                String raw = connection.readData("MLSD " + quoted(remote), MAX_LIST_BYTES);
+                return parseComplete(target, raw);
             } catch (Exception e) {
                 // 不支持 MLSD 就换 LIST 重试。连接状态可能已受影响，重建一条干净的。
                 connection.close();
@@ -91,15 +90,10 @@ final class FtpNetDiskClient implements NetDiskClient {
                 connection.login();
             }
             // 有些服务器（尤其是老 IIS）要先用 CWD 切过去，LIST 才回内容。
-            try {
-                connection.command("CWD " + quoted(target));
-            } catch (Throwable ignored) {
-            }
-            FtpReply reply = connection.command("LIST");
-            if (!reply.isPreliminary() && !reply.isPositive()) {
-                throw new IllegalStateException("列目录失败：" + reply);
-            }
-            return FtpListParser.parse(target, connection.readData(reply, MAX_LIST_BYTES));
+            FtpReply cwd = connection.command("CWD " + quoted(remote));
+            if (!cwd.isPositive()) throw new IllegalStateException("切换目录失败：" + cwd);
+            String raw = connection.readData("LIST", MAX_LIST_BYTES);
+            return parseComplete(target, raw);
         }
     }
 
@@ -109,7 +103,7 @@ final class FtpNetDiskClient implements NetDiskClient {
             FtpConnection connection = shared();
             connection.connect();
             connection.login();
-            FtpReply reply = connection.command("SIZE " + quoted(path));
+            FtpReply reply = connection.command("SIZE " + quoted(resolve(NetDiskFileOperations.checkedPath(path, '/'))));
             if (!reply.isPositive()) return -1;
             try {
                 return Long.parseLong(reply.getText().trim());
@@ -126,11 +120,118 @@ final class FtpNetDiskClient implements NetDiskClient {
         try {
             connection.connect();
             connection.login();
-            return connection.retrieve(path, start, end);
+            return connection.retrieve(resolve(NetDiskFileOperations.checkedPath(path, '/')), start, end);
         } catch (Exception e) {
             connection.close();
             throw e;
         }
+    }
+
+    private List<NetDiskEntry> parseComplete(String parent, String raw) {
+        List<NetDiskEntry> parsed = new ArrayList<>();
+        if (raw != null) for (String line : raw.split("\\r?\\n")) {
+            if (line.trim().isEmpty()) continue;
+            NetDiskEntry entry = FtpListParser.parseLine(parent, line);
+            if (entry == null) {
+                String lower = line.toLowerCase(Locale.ROOT);
+                if (lower.contains("type=cdir;") || lower.contains("type=pdir;")) continue;
+                throw new IllegalStateException("FTP 列表含无法识别的条目，停止递归操作");
+            }
+            String name = entry.getName();
+            if (".".equals(name) || "..".equals(name)) continue;
+            NetDiskFileOperations.checkedName(name, '/');
+            parsed.add(entry);
+        }
+        parsed.sort(NetDiskEntry::compareTo);
+        return parsed;
+    }
+
+    private String resolve(String relative) {
+        return NetDiskCodec.join(account.getRoot(), relative, '/');
+    }
+
+    @Override
+    public void copy(String source, String target, boolean directory) throws Exception {
+        String from = NetDiskFileOperations.checkedPath(source, '/');
+        String to = NetDiskFileOperations.checkedPath(target, '/');
+        NetDiskFileOperations.validateTransfer(from, to, directory, '/');
+        FtpNetDiskClient worker = new FtpNetDiskClient(account);
+        try {
+            worker.copyTree(from, to, directory);
+        } finally { worker.close(); }
+    }
+
+    private void copyTree(String source, String target, boolean directory) throws Exception {
+        ensureAbsent(target);
+        if (directory) {
+            FtpConnection conn = new FtpConnection();
+            try {
+                conn.connect(); conn.login();
+                requirePositive(conn.command("MKD " + quoted(resolve(target))));
+            } finally { conn.close(); }
+            for (NetDiskEntry entry : list(source)) {
+                String childSource = entry.getPath();
+                String childTarget = target + "/" + entry.getName();
+                copyTree(childSource, childTarget, entry.isDirectory());
+            }
+        } else {
+            long size = length(source);
+            if (size < 0) throw new IllegalStateException("无法读取源文件长度: " + source);
+            try (InputStream in = open(source, 0, Math.max(0, size - 1))) {
+                FtpConnection conn = new FtpConnection();
+                try { conn.connect(); conn.login(); conn.store(resolve(target), in); }
+                finally { conn.close(); }
+            }
+        }
+    }
+
+    @Override
+    public void move(String source, String target, boolean directory) throws Exception {
+        String from = NetDiskFileOperations.checkedPath(source, '/');
+        String to = NetDiskFileOperations.checkedPath(target, '/');
+        NetDiskFileOperations.validateTransfer(from, to, directory, '/');
+        ensureAbsent(to);
+        FtpConnection conn = new FtpConnection();
+        try {
+            conn.connect(); conn.login();
+            FtpReply rnfr = conn.command("RNFR " + quoted(resolve(from)));
+            if (!rnfr.isType(3)) throw new IllegalStateException("RNFR 失败：" + rnfr);
+            FtpReply rnto = conn.command("RNTO " + quoted(resolve(to)));
+            if (!rnto.isPositive()) throw new IllegalStateException("RNTO 失败：" + rnto);
+        } finally { conn.close(); }
+    }
+
+    @Override
+    public void delete(String path, boolean directory) throws Exception {
+        String relative = NetDiskFileOperations.checkedPath(path, '/');
+        if (relative.isEmpty()) throw new IllegalArgumentException("禁止删除账号根");
+        deleteTree(relative, directory);
+    }
+
+    private void deleteTree(String path, boolean directory) throws Exception {
+        FtpConnection conn = new FtpConnection();
+        try {
+            conn.connect(); conn.login();
+            if (!directory) { requirePositive(conn.command("DELE " + quoted(resolve(path)))); return; }
+        } finally { conn.close(); }
+        for (NetDiskEntry entry : list(path)) deleteTree(entry.getPath(), entry.isDirectory());
+        FtpConnection removal = new FtpConnection();
+        try {
+            removal.connect(); removal.login();
+            requirePositive(removal.command("RMD " + quoted(resolve(path))));
+        } finally { removal.close(); }
+    }
+
+    private void ensureAbsent(String target) throws Exception {
+        String parent = NetDiskCodec.parent(target, '/');
+        String name = NetDiskCodec.name(target, '/');
+        for (NetDiskEntry entry : list(parent)) {
+            if (entry.getName().equals(name)) throw new IllegalStateException("目标已存在: " + target);
+        }
+    }
+
+    private static void requirePositive(FtpReply reply) {
+        if (!reply.isPositive()) throw new IllegalStateException("FTP 命令失败：" + reply);
     }
 
     private FtpConnection shared() {
@@ -286,8 +387,14 @@ final class FtpNetDiskClient implements NetDiskClient {
         }
 
         /** 把数据连接上的字节读成文本（目录列举用），并读掉收尾应答。 */
-        String readData(FtpReply reply, int maxBytes) throws Exception {
+        String readData(String request, int maxBytes) throws Exception {
             Socket data = openData();
+            send(request);
+            FtpReply reply = readReply();
+            if (!reply.isPreliminary()) {
+                closeQuietly(data);
+                throw new IllegalStateException("FTP 数据命令失败：" + reply);
+            }
             ByteArrayOutputStream buffer = new ByteArrayOutputStream(Math.min(maxBytes, 64 * 1024));
             try (InputStream stream = data.getInputStream()) {
                 byte[] chunk = new byte[8192];
@@ -295,7 +402,7 @@ final class FtpNetDiskClient implements NetDiskClient {
                 int total = 0;
                 while ((read = stream.read(chunk)) > 0) {
                     total += read;
-                    if (total > maxBytes) break;
+                    if (total > maxBytes) throw new IllegalStateException("FTP 列表超过安全上限");
                     buffer.write(chunk, 0, read);
                 }
             } finally {
@@ -307,6 +414,21 @@ final class FtpNetDiskClient implements NetDiskClient {
                 throw new IllegalStateException("传输未正常结束：" + done);
             }
             return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
+        }
+
+        void store(String path, InputStream input) throws Exception {
+            Socket data = openData();
+            send("STOR " + quoted(path));
+            FtpReply reply = readReply();
+            if (!reply.isPreliminary()) { closeQuietly(data); throw new IllegalStateException("STOR 失败：" + reply); }
+            try (OutputStream output = data.getOutputStream()) {
+                byte[] buffer = new byte[64 * 1024];
+                int count;
+                while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                output.flush();
+            } finally { closeQuietly(data); }
+            FtpReply done = readReply();
+            if (!done.isPositive()) throw new IllegalStateException("STOR 未完成：" + done);
         }
 
         /** 建立数据连接并发起读取；返回的流负责在关闭时收尾。 */
