@@ -55,6 +55,8 @@
     <string name="play_timer">定時</string>
     <string name="play_title">章節</string>
     <string name="play_scale">原始</string>
+    <string name="play_mirror">左右反轉</string>
+    <string name="play_mirror_on">鏡像：開</string>
     <string name="play_lut">LUT</string>
     <string name="play_quality_enhance">超分</string>
     <string name="play_quality_enhance_light">超分·效率檔</string>

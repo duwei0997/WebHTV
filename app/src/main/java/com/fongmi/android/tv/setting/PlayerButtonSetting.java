@@ -24,6 +24,7 @@ public class PlayerButtonSetting {
     public static final String CODEC_CAPABILITY = "codec_capability";
     public static final String SPEED = "speed";
     public static final String SCALE = "scale";
+    public static final String MIRROR = "mirror";
     public static final String LUT = "lut";
     public static final String QUALITY_ENHANCE = "quality_enhance";
     public static final String KARAOKE = "karaoke";
@@ -56,6 +57,7 @@ public class PlayerButtonSetting {
             new Item(CODEC_CAPABILITY, R.string.codec_capability_short),
             new Item(SPEED, R.string.play_speed),
             new Item(SCALE, R.string.play_scale),
+            new Item(MIRROR, R.string.play_mirror),
             new Item(LUT, R.string.play_lut),
             new Item(QUALITY_ENHANCE, R.string.play_quality_enhance),
             new Item(RESET, R.string.play_reset),

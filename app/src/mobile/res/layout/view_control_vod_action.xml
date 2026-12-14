@@ -41,6 +41,11 @@
             android:text="@string/play_scale" />
 
         <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/mirror"
+            style="@style/Control"
+            android:text="@string/play_mirror" />
+
+        <com.google.android.material.textview.MaterialTextView
             android:id="@+id/lut"
             style="@style/Control"
             android:text="@string/play_lut" />

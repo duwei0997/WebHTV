@@ -277,6 +277,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     /** 智能片头片尾判定会话；随剧集变化重建。 */
     private com.fongmi.android.tv.player.intro.IntroSession mIntro;
     private boolean fullscreen;
+    private boolean mHorizontalMirror;
     private boolean initAuto;
     private boolean autoMode;
     private boolean revealManualSearch;
@@ -721,6 +722,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             return true;
         });
         mBinding.control.action.scale.setOnClickListener(view -> onScale());
+        mBinding.control.action.mirror.setOnClickListener(view -> toggleHorizontalMirror());
         mBinding.control.action.lut.setOnClickListener(view -> onLut());
         mBinding.control.action.qualityEnhance.setOnClickListener(view -> onQualityEnhance());
         mBinding.control.action.speed.setOnClickListener(view -> onSpeed());
@@ -910,6 +912,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         addActionButton(PlayerButtonSetting.CODEC_CAPABILITY, mBinding.control.action.codecCapability);
         addActionButton(PlayerButtonSetting.SPEED, mBinding.control.action.speed);
         addActionButton(PlayerButtonSetting.SCALE, mBinding.control.action.scale);
+        addActionButton(PlayerButtonSetting.MIRROR, mBinding.control.action.mirror);
         addActionButton(PlayerButtonSetting.LUT, mBinding.control.action.lut);
         addActionButton(PlayerButtonSetting.QUALITY_ENHANCE, mBinding.control.action.qualityEnhance);
         addActionButton(PlayerButtonSetting.TEXT, mBinding.control.action.text);
@@ -6057,6 +6060,18 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     @Override
     protected void onSurfaceAttached() {
         applyResizeMode(getScale());
+        applyHorizontalMirror();
+    }
+
+    private void toggleHorizontalMirror() {
+        mHorizontalMirror = !mHorizontalMirror;
+        applyHorizontalMirror();
+        mBinding.control.action.mirror.setSelected(mHorizontalMirror);
+    }
+
+    private void applyHorizontalMirror() {
+        View surface = mBinding.exo.getVideoSurfaceView();
+        if (surface != null) surface.setScaleX(mHorizontalMirror ? -1f : 1f);
     }
 
     @Override
