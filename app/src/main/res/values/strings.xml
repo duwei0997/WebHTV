@@ -715,6 +715,12 @@
     <string name="restore_fail">Restore failed</string>
     <string name="backup_success">Backup successful</string>
     <string name="backup_fail">Backup failed</string>
+    <string name="backup_password_create_title">Protect netdisk accounts in backup</string>
+    <string name="backup_password_enter_title">Enter backup password</string>
+    <string name="backup_password_hint">Backup password (at least 8 characters)</string>
+    <string name="backup_password_confirm_hint">Confirm backup password</string>
+    <string name="backup_password_too_short">Enter at least 8 characters</string>
+    <string name="backup_password_mismatch">The passwords do not match</string>
 
     <!-- Device Sync -->
     <string name="device_select">Select devices</string>

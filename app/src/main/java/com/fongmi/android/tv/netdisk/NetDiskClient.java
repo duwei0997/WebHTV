@@ -19,6 +19,11 @@ public interface NetDiskClient extends Closeable {
     /** 列目录。{@code path} 是账号内相对路径，空串表示账号根目录。 */
     List<NetDiskEntry> list(String path) throws Exception;
 
+    /** Mutation preflight requires a complete listing; implementations must fail on truncation. */
+    default List<NetDiskEntry> listForMutation(String path) throws Exception {
+        return list(path);
+    }
+
     /**
      * 读取 {@code [start, end]} 闭区间的一段字节。
      *

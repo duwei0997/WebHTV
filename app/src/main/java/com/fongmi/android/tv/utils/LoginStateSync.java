@@ -289,7 +289,7 @@ public class LoginStateSync {
 
     public static void write(String path, String text) throws IOException {
         path = normalize(path);
-        if (!isSafePath(path)) throw new IOException("路径无效");
+        if (!isSafePath(path) || isIgnoredLearningPath(path)) throw new IOException("路径无效");
         byte[] data = (text == null ? "" : text).getBytes(StandardCharsets.UTF_8);
         if (data.length > TEXT_PREVIEW_SIZE) throw new IOException("文本超过可编辑上限");
         File file = fileForPath(path);
@@ -317,7 +317,7 @@ public class LoginStateSync {
         try (ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(archive), BUFFER_SIZE))) {
             for (Entry entry : entries) {
                 String path = normalize(entry.path);
-                if (isGitCloudTokenPrefsPath(path)) continue;
+                if (isGitCloudTokenPrefsPath(path) || isIgnoredLearningPath(path)) continue;
                 File file = fileForPath(path);
                 if (!isSyncableFile(path, file)) {
                     SpiderDebug.log("sync", "login state skip path=%s exists=%s file=%s size=%d", path, file.exists(), file.isFile(), file.exists() ? file.length() : 0);
@@ -669,6 +669,7 @@ public class LoginStateSync {
         Parsed parsed = parse(path);
         return parsed != null
                 && isSafePath(path)
+                && !isIgnoredLearningPath(path)
                 && inside(parsed.root, file)
                 && file.isFile()
                 && file.length() <= MAX_SYNC_FILE_SIZE;
@@ -678,6 +679,7 @@ public class LoginStateSync {
         Parsed parsed = parse(path);
         return parsed != null
                 && isSafePath(path)
+                && !isIgnoredLearningPath(path)
                 && inside(parsed.root, file)
                 && file.isFile();
     }
@@ -1045,6 +1047,12 @@ public class LoginStateSync {
         if (path == null) return false;
         String value = path.trim().replace('\\', '/').toLowerCase(Locale.ROOT);
         if (value.isEmpty()) return false;
+        // These migrate exclusively through the passphrase-protected netdisk-accounts.enc.
+        // Exclude both canonical app paths and relative paths used by snapshot filtering.
+        String reserved = value.startsWith("app/") ? value.substring(4) : value;
+        for (String credential : new String[]{"files/net_disk_accounts.json", "shared_prefs/net_disk_credentials.xml", "no_backup/net_disk.key"}) {
+            if (reserved.equals(credential) || reserved.startsWith(credential + ".") || reserved.startsWith(credential + "/")) return true;
+        }
         String name = basename(value);
         if (name.equals("webhtv-debug-log.txt") || name.startsWith("webhtv-debug-log-")) return true;
         if (name.endsWith(".log") || isRotatedLog(name)) return true;

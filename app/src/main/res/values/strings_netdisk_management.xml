@@ -13,6 +13,8 @@
     <string name="net_disk_operation_busy">正在处理文件，请稍候</string>
     <string name="net_disk_operation_result">已完成 %1$d 项，失败 %2$d 项</string>
     <string name="net_disk_manage_delete">删除</string>
+    <string name="net_disk_rename">重命名</string>
+    <string name="net_disk_operation_result_detail">已完成 %1$d 项，失败 %2$d 项：%3$s</string>
     <string name="net_disk_delete_entries_confirm">删除这 %1$d 项文件或文件夹？</string>
     <string name="net_disk_full_path">完整路径</string>
 </resources>

@@ -270,6 +270,10 @@ public class DriveActivity extends BaseActivity implements DriveAdapter.OnClickL
             labels.add(getString(R.string.net_disk_paste, clipboardForCurrentAccount().size()));
             actions.add(() -> paste(targetPath));
         }
+        if (!hasSelection && focused != null) {
+            labels.add(getString(R.string.net_disk_rename));
+            actions.add(() -> renameEntry(focused));
+        }
         labels.add(getString(R.string.net_disk_manage_delete));
         actions.add(() -> confirmDeleteEntries(hasSelection ? selectedEntries() : singleton(focused)));
         new MaterialAlertDialogBuilder(this)
@@ -416,6 +420,55 @@ public class DriveActivity extends BaseActivity implements DriveAdapter.OnClickL
         });
     }
 
+    private void renameEntry(NetDiskEntry entry) {
+        if (entry == null || operationBusy || browsing == null) return;
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setSingleLine(true);
+        input.setText(entry.getName());
+        input.setSelectAllOnFocus(true);
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.net_disk_rename)
+                .setView(input)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                    String newName = input.getText().toString();
+                    if (!newName.equals(entry.getName())) renameEntryNow(entry, newName);
+                })
+                .show();
+    }
+
+    private void renameEntryNow(NetDiskEntry entry, String newName) {
+        final NetDiskAccount account = browsing;
+        final char separator = account.getType().separator();
+        final String parent = NetDiskCodec.parent(entry.getPath(), separator);
+        final String target = parent.isEmpty() ? newName : parent + separator + newName;
+        focusedPathByDirectory.put(currentPath, target);
+        final long requestGeneration = ++generation;
+        operationBusy = true;
+        Task.execute(() -> {
+            NetDiskFileOperations.Result result;
+            try (com.fongmi.android.tv.netdisk.NetDiskClient client = NetDiskSession.get().openIndependent(account)) {
+                result = NetDiskFileOperations.rename(client, entry, newName, separator);
+            } catch (Exception error) {
+                result = NetDiskFileOperations.Result.failure(error);
+            }
+            NetDiskFileOperations.Result completed = result;
+            App.post(() -> {
+                operationBusy = false;
+                if (requestGeneration != generation || browsing == null || !account.getId().equals(browsing.getId())) return;
+                focusedPathByDirectory.put(currentPath, completed.succeeded.isEmpty() ? entry.getPath() : target);
+                reportResult(completed);
+                load(currentPath);
+            });
+        });
+    }
+
+    private String focusPathBeforeDelete(List<NetDiskEntry> actuallyDeleted) {
+        List<NetDiskEntry> visible = new ArrayList<>();
+        for (DriveAdapter.Item item : mAdapter.getItems()) if (item.ref instanceof NetDiskEntry) visible.add((NetDiskEntry) item.ref);
+        return NetDiskFileOperations.focusAfterDelete(visible, actuallyDeleted);
+    }
+
     private void confirmDeleteEntries(List<NetDiskEntry> entries) {
         if (entries.isEmpty()) return;
         List<NetDiskEntry> snapshot = new ArrayList<>(entries);
@@ -434,29 +487,35 @@ public class DriveActivity extends BaseActivity implements DriveAdapter.OnClickL
         final NetDiskAccount account = browsing;
         final char separator = account.getType().separator();
         final List<NetDiskEntry> snapshot = new ArrayList<>(entries);
+        final long requestGeneration = ++generation;
         operationBusy = true;
         Task.execute(() -> {
-            try (com.fongmi.android.tv.netdisk.NetDiskClient client = NetDiskSession.get().openIndependent(account)) {
-                final NetDiskFileOperations.Result completed = NetDiskFileOperations.delete(client, snapshot, separator);
-                App.post(() -> {
-                    operationBusy = false;
-                    if (browsing == null || !account.getId().equals(browsing.getId())) return;
-                    for (NetDiskEntry entry : completed.succeeded) selectedPaths.remove(entry.getPath());
-                    mAdapter.setSelectedPaths(selectedPaths);
-                    if (selectionMode) updateTitleSelectionCount();
-                    reportResult(completed);
-                    load(currentPath);
-                });
-            } catch (Exception error) {
-                App.post(() -> operationFailed(account, error));
-            }
+            NetDiskFileOperations.Result finished = NetDiskFileOperations.deleteRecovering(
+                    () -> NetDiskSession.get().openIndependent(account), snapshot, separator);
+            App.post(() -> {
+                operationBusy = false;
+                if (isFinishing() || requestGeneration != generation || browsing == null || !account.getId().equals(browsing.getId())) return;
+                String focusPath = focusPathBeforeDelete(finished.succeeded);
+                if (focusPath != null) focusedPathByDirectory.put(currentPath, focusPath);
+                for (NetDiskEntry entry : finished.succeeded) selectedPaths.remove(entry.getPath());
+                mAdapter.setSelectedPaths(selectedPaths);
+                if (selectionMode) updateTitleSelectionCount();
+                reportResult(finished);
+                load(currentPath);
+            });
         });
     }
 
     private void reportResult(NetDiskFileOperations.Result result) {
         int success = result.succeeded == null ? 0 : result.succeeded.size();
-        int failures = result.errors == null ? 0 : result.errors.size();
-        Notify.show(getString(R.string.net_disk_operation_result, success, failures));
+        int failures = Math.max(result.failed.size(), result.errors.isEmpty() ? 0 : 1);
+        if (!result.errors.isEmpty()) {
+            new MaterialAlertDialogBuilder(this)
+                    .setTitle(getString(R.string.net_disk_operation_result, success, failures))
+                    .setMessage(android.text.TextUtils.join("\n", result.errors))
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show();
+        } else Notify.show(getString(R.string.net_disk_operation_result, success, failures));
     }
 
     private void operationFailed(NetDiskAccount account, Throwable error) {

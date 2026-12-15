@@ -47,8 +47,21 @@ public abstract class AppDatabase extends RoomDatabase {
         return instance;
     }
 
+    /** Automatic lifecycle snapshot: intentionally excludes portable netdisk credentials. */
     public static void backup() {
-        backup(new com.fongmi.android.tv.impl.Callback());
+        Task.execute(() -> {
+            File file = new File(Path.tv(), AppBackup.automaticFileName());
+            try {
+                AppBackup.CreateResult result = AppBackup.createAutomatic(file);
+                App.post(() -> {
+                    new com.fongmi.android.tv.impl.Callback().success();
+                    if (result.hasWarning()) Notify.show(result.warning);
+                });
+                cleanOld();
+            } catch (Exception e) {
+                SpiderDebug.log("backup", "automatic snapshot failed error=%s", e.getMessage());
+            }
+        });
     }
 
     public static void backup(com.fongmi.android.tv.impl.Callback callback) {
@@ -56,10 +69,14 @@ public abstract class AppDatabase extends RoomDatabase {
     }
 
     public static void backup(com.fongmi.android.tv.impl.Callback callback, AppBackup.Progress progress) {
+        backup(callback, progress, null);
+    }
+
+    public static void backup(com.fongmi.android.tv.impl.Callback callback, AppBackup.Progress progress, char[] password) {
         Task.execute(() -> {
             File file = new File(Path.tv(), AppBackup.fileName());
             try {
-                AppBackup.CreateResult result = AppBackup.create(file, progress);
+                AppBackup.CreateResult result = AppBackup.create(file, progress, password);
                 App.post(() -> {
                     callback.success();
                     if (result.hasWarning()) Notify.show(result.warning);
@@ -77,9 +94,13 @@ public abstract class AppDatabase extends RoomDatabase {
     }
 
     public static void restore(File file, com.fongmi.android.tv.impl.Callback callback, AppBackup.Progress progress) {
+        restore(file, callback, progress, null);
+    }
+
+    public static void restore(File file, com.fongmi.android.tv.impl.Callback callback, AppBackup.Progress progress, char[] password) {
         Task.execute(() -> {
             try {
-                AppBackup.RestoreResult result = AppBackup.restore(file, progress);
+                AppBackup.RestoreResult result = AppBackup.restore(file, progress, password);
                 App.post(() -> {
                     callback.success();
                     if (result.hasWarning()) Notify.show(result.warning);

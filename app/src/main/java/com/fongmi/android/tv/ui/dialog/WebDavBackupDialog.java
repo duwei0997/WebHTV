@@ -297,17 +297,22 @@ public final class WebDavBackupDialog {
                 Notify.show(R.string.webdav_backup_need_permission);
                 return;
             }
-            BackupProgressDialog progress = BackupProgressDialog.open(manager(), ResUtil.getString(R.string.webdav_backup_now));
-            Task.execute(() -> runBackup(target, progress));
+            if (NetDiskCredentialStore.get().isEmpty()) startBackupTask(target, null);
+            else BackupPasswordDialog.request(context, true, password -> startBackupTask(target, password));
         });
     }
 
-    private void runBackup(NetDiskAccount target, BackupProgressDialog progress) {
+    private void startBackupTask(NetDiskAccount target, char[] password) {
+        BackupProgressDialog progress = BackupProgressDialog.open(manager(), ResUtil.getString(R.string.webdav_backup_now));
+        Task.execute(() -> runBackup(target, progress, password));
+    }
+
+    private void runBackup(NetDiskAccount target, BackupProgressDialog progress, char[] password) {
         WebDavBackupClient client = null;
         File temp = null;
         try {
             progress.update(ResUtil.getString(R.string.webdav_backup_stage_pack), 0, 0, 0);
-            temp = AppBackup.createTemp(progress::update);
+            temp = AppBackup.createTemp(progress::update, password);
             long size = temp.length();
             progress.update(ResUtil.getString(R.string.webdav_backup_stage_connect), 0, 0, 0);
             client = new WebDavBackupClient(target);
@@ -373,12 +378,14 @@ public final class WebDavBackupDialog {
                 Notify.show(R.string.webdav_backup_need_permission);
                 return;
             }
-            BackupProgressDialog progress = BackupProgressDialog.open(manager(), ResUtil.getString(R.string.webdav_backup_restore));
-            Task.execute(() -> runRestore(target, name, progress));
+            BackupPasswordDialog.request(context, false, password -> {
+                BackupProgressDialog progress = BackupProgressDialog.open(manager(), ResUtil.getString(R.string.webdav_backup_restore));
+                Task.execute(() -> runRestore(target, name, progress, password));
+            });
         });
     }
 
-    private void runRestore(NetDiskAccount target, String name, BackupProgressDialog progress) {
+    private void runRestore(NetDiskAccount target, String name, BackupProgressDialog progress, char[] password) {
         WebDavBackupClient client = null;
         File archive = null;
         try {
@@ -395,10 +402,17 @@ public final class WebDavBackupDialog {
             });
             if (!AppBackup.isBackup(archive)) throw new IllegalStateException(ResUtil.getString(R.string.webdav_backup_invalid));
             // 恢复前先在本地留一份当前状态：还原失败或用户后悔时可以再吃回来。
-            progress.update(ResUtil.getString(R.string.webdav_backup_stage_snapshot), 0, 0, 0);
-            AppBackup.create(new File(Path.tv(), AppBackup.fileName()), null);
+            char[] backupPassword = password;
+            if (AppBackup.requiresNetDiskPassword(archive) && (backupPassword == null || backupPassword.length < 8)) {
+                throw new IllegalStateException("此备份包含加密的网盘账号，请输入创建备份时设置的独立备份密码");
+            }
+            // 新版凭据包用相同独立密码制作恢复前快照；旧版包可空密码恢复，不让快照额外阻断兼容恢复。
+            if (backupPassword != null && backupPassword.length >= 8) {
+                progress.update(ResUtil.getString(R.string.webdav_backup_stage_snapshot), 0, 0, 0);
+                AppBackup.create(new File(Path.tv(), AppBackup.fileName()), null, backupPassword.clone());
+            }
             progress.update(ResUtil.getString(R.string.webdav_backup_stage_restore), 0, 0, 0);
-            AppBackup.restore(archive, progress::update);
+            AppBackup.restore(archive, progress::update, backupPassword == null ? null : backupPassword.clone());
             App.post(() -> {
                 progress.finish();
                 Notify.show(R.string.webdav_backup_restore_done);
@@ -414,6 +428,7 @@ public final class WebDavBackupDialog {
         } finally {
             if (client != null) client.close();
             if (archive != null) Path.clear(archive);
+            if (password != null) java.util.Arrays.fill(password, '\0');
         }
     }
 

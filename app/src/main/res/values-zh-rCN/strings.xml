@@ -713,6 +713,12 @@
     <string name="restore_fail">恢复失败</string>
     <string name="backup_success">备份成功</string>
     <string name="backup_fail">备份失败</string>
+    <string name="backup_password_create_title">保护备份中的网盘账号</string>
+    <string name="backup_password_enter_title">输入备份密码</string>
+    <string name="backup_password_hint">备份密码（至少 8 个字符）</string>
+    <string name="backup_password_confirm_hint">再次输入备份密码</string>
+    <string name="backup_password_too_short">请输入至少 8 个字符</string>
+    <string name="backup_password_mismatch">两次输入的密码不一致</string>
 
     <!-- Device Sync -->
     <string name="device_select">选择设备</string>

@@ -13,6 +13,7 @@ import androidx.viewbinding.ViewBinding;
 import com.fongmi.android.tv.databinding.DialogRestoreBinding;
 import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.impl.Callback;
+import com.fongmi.android.tv.utils.AppBackup;
 import com.fongmi.android.tv.ui.adapter.RestoreAdapter;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
 
@@ -50,21 +51,28 @@ public class RestoreDialog extends BaseBottomSheetDialog implements RestoreAdapt
 
     @Override
     public void onItemClick(File item) {
+        try {
+            if (AppBackup.requiresNetDiskPassword(item)) {
+                BackupPasswordDialog.request(requireContext(), false, password -> {
+                    startRestore(item, password);
+                    dismiss();
+                });
+                return;
+            }
+        } catch (Exception error) {
+            if (callback != null) callback.error();
+            return;
+        }
+        startRestore(item, null);
+        dismiss();
+    }
+
+    private void startRestore(File item, char[] password) {
         BackupProgressDialog progress = BackupProgressDialog.open(getParentFragmentManager(), "恢复应用数据");
         AppDatabase.restore(item, new Callback() {
-            @Override
-            public void success() {
-                progress.finish();
-                if (callback != null) callback.success();
-            }
-
-            @Override
-            public void error() {
-                progress.finish();
-                if (callback != null) callback.error();
-            }
-        }, progress::update);
-        dismiss();
+            @Override public void success() { progress.finish(); if (callback != null) callback.success(); }
+            @Override public void error() { progress.finish(); if (callback != null) callback.error(); }
+        }, progress::update, password);
     }
 
     @Override

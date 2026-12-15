@@ -205,21 +205,22 @@ final class FtpNetDiskClient implements NetDiskClient {
     public void delete(String path, boolean directory) throws Exception {
         String relative = NetDiskFileOperations.checkedPath(path, '/');
         if (relative.isEmpty()) throw new IllegalArgumentException("禁止删除账号根");
-        deleteTree(relative, directory);
+        synchronized (shortCommandLock) {
+            FtpConnection connection = shared();
+            connection.connect();
+            connection.login();
+            deleteTree(relative, directory, connection);
+        }
     }
 
-    private void deleteTree(String path, boolean directory) throws Exception {
-        FtpConnection conn = new FtpConnection();
-        try {
-            conn.connect(); conn.login();
-            if (!directory) { requirePositive(conn.command("DELE " + quoted(resolve(path)))); return; }
-        } finally { conn.close(); }
-        for (NetDiskEntry entry : list(path)) deleteTree(entry.getPath(), entry.isDirectory());
-        FtpConnection removal = new FtpConnection();
-        try {
-            removal.connect(); removal.login();
-            requirePositive(removal.command("RMD " + quoted(resolve(path))));
-        } finally { removal.close(); }
+    /** Reuse one logged-in control connection for the entire recursive/batch delete. */
+    private void deleteTree(String path, boolean directory, FtpConnection connection) throws Exception {
+        if (!directory) {
+            requirePositive(connection.command("DELE " + quoted(resolve(path))));
+            return;
+        }
+        for (NetDiskEntry entry : list(path)) deleteTree(entry.getPath(), entry.isDirectory(), connection);
+        requirePositive(connection.command("RMD " + quoted(resolve(path))));
     }
 
     private void ensureAbsent(String target) throws Exception {

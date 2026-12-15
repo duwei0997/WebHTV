@@ -5,6 +5,7 @@ import android.view.ViewGroup;
 
 import androidx.annotation.StringRes;
 
+import com.fongmi.android.tv.BuildConfig;
 import com.fongmi.android.tv.R;
 import com.github.catvod.utils.Prefers;
 
@@ -15,6 +16,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 public class PlayerButtonSetting {
 
@@ -50,6 +52,8 @@ public class PlayerButtonSetting {
 
     private static final String ORDER = "player_button_order";
     private static final String HIDDEN = "player_button_hidden";
+    // Only undo visibility changes made by this settings layer, not engine/track constraints.
+    private static final Map<View, Integer> visibilityBeforeHiding = new WeakHashMap<>();
     private static final List<Item> DEFAULT = List.of(
             new Item(PLAYER, R.string.play_exo),
             new Item(DECODE, R.string.play_decode),
@@ -86,7 +90,7 @@ public class PlayerButtonSetting {
         Set<String> hidden = getHidden();
         for (String id : order) {
             Item item = find(id);
-            if (item != null) items.add(item.withVisible(!hidden.contains(id)));
+            if (item != null && isSupported(id)) items.add(item.withVisible(!hidden.contains(id)));
         }
         return items;
     }
@@ -98,7 +102,9 @@ public class PlayerButtonSetting {
     }
 
     public static int getTotalCount() {
-        return DEFAULT.size();
+        int count = 0;
+        for (Item item : DEFAULT) if (isSupported(item.id())) count++;
+        return count;
     }
 
     public static boolean isVisible(String id) {
@@ -136,10 +142,6 @@ public class PlayerButtonSetting {
 
     public static void applyOrder(ViewGroup container, Map<String, View> views) {
         if (container == null) return;
-        if (Prefers.getString(ORDER).isEmpty()) {
-            applyVisibility(views);
-            return;
-        }
         List<View> ordered = new ArrayList<>();
         for (String id : getOrder()) {
             View view = views.get(id);
@@ -153,7 +155,15 @@ public class PlayerButtonSetting {
     public static void applyVisibility(Map<String, View> views) {
         Set<String> hidden = getHidden();
         for (Map.Entry<String, View> entry : views.entrySet()) {
-            if (hidden.contains(entry.getKey())) entry.getValue().setVisibility(View.GONE);
+            View view = entry.getValue();
+            if (hidden.contains(entry.getKey())) {
+                if (!visibilityBeforeHiding.containsKey(view) || view.getVisibility() != View.GONE)
+                    visibilityBeforeHiding.put(view, view.getVisibility());
+                view.setVisibility(View.GONE);
+            } else {
+                Integer previous = visibilityBeforeHiding.remove(view);
+                if (previous != null && view.getVisibility() == View.GONE) view.setVisibility(previous);
+            }
         }
     }
 
@@ -168,6 +178,12 @@ public class PlayerButtonSetting {
         Set<String> hidden = new HashSet<>();
         for (String id : split(Prefers.getString(HIDDEN))) if (contains(id)) hidden.add(id);
         return hidden;
+    }
+
+    private static boolean isSupported(String id) {
+        // The Mobile layout places fullscreen elsewhere and has no codec-capability action.
+        // Do not show settings for buttons that are not children of its configurable bar.
+        return BuildConfig.FLAVOR.startsWith("leanback") || (!FULLSCREEN.equals(id) && !CODEC_CAPABILITY.equals(id));
     }
 
     private static Item find(String id) {

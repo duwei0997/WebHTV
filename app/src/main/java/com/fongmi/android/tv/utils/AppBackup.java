@@ -9,6 +9,9 @@ import com.fongmi.android.tv.bean.Backup;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.Callback;
+import com.fongmi.android.tv.netdisk.NetDiskBackupCrypto;
+import com.fongmi.android.tv.netdisk.NetDiskCredentialStore;
+import com.google.gson.JsonParser;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.utils.Path;
 import com.google.gson.JsonObject;
@@ -40,6 +43,7 @@ public final class AppBackup {
     private static final String MANIFEST = "manifest.json";
     private static final String SHARED = "shared-files.zip";
     private static final String LOGIN = "login-state.zip";
+    private static final String NETDISK = "netdisk-accounts.enc";
     private static final String APP_FILES = "app-files/";
     private static final int BUFFER_SIZE = 128 * 1024;
 
@@ -74,23 +78,53 @@ public final class AppBackup {
         return name != null && (name.startsWith(PREFIX) || name.startsWith(LEGACY_PREFIX));
     }
 
+    public static String automaticFileName() {
+        return PREFIX + LocalDateTime.now().format(STAMP) + "-auto" + SUFFIX;
+    }
+
     public static File createTemp() throws IOException {
         return createTemp(null);
     }
 
     public static File createTemp(Progress progress) throws IOException {
+        return createTemp(progress, null);
+    }
+
+    public static File createTemp(Progress progress, char[] password) throws IOException {
         File file = File.createTempFile(PREFIX, SUFFIX, Path.cache());
-        create(file, progress);
-        return file;
+        try {
+            create(file, progress, password);
+            return file;
+        } catch (Throwable error) {
+            Path.clear(file);
+            if (password != null) java.util.Arrays.fill(password, '\0');
+            if (error instanceof IOException) throw (IOException) error;
+            throw new IOException(error);
+        }
     }
 
     public static CreateResult create(File target) throws IOException {
-        return create(target, null);
+        return create(target, null, null);
     }
 
     public static synchronized CreateResult create(File target, Progress progress) throws IOException {
+        return create(target, progress, null);
+    }
+
+    public static synchronized CreateResult create(File target, Progress progress, char[] password) throws IOException {
+        return createInternal(target, progress, password, true);
+    }
+
+    /** 自动快照无独立备份密码，仅包含非网盘凭据数据。 */
+    public static synchronized CreateResult createAutomatic(File target) throws IOException {
+        return createInternal(target, null, null, false);
+    }
+
+    private static CreateResult createInternal(File target, Progress progress, char[] password, boolean includeNetDisk) throws IOException {
+        File pending = null;
         SyncFiles.Archive shared = null;
         LoginStateSync.Archive login = null;
+        byte[] netDisk = null;
         try {
             notifyProgress(progress, "整理数据库和设置", 5, 0, 0);
             Backup backup = Backup.create();
@@ -118,45 +152,92 @@ public final class AppBackup {
                 appendWarning(warning, "登录态和云盘凭据未写入备份");
                 SpiderDebug.log("backup", "login archive warning error=%s", e.getMessage());
             }
+            int netDiskAccounts = 0;
+            if (!includeNetDisk) appendWarning(warning, "自动快照未包含网盘账号和密码，请使用独立备份密码手动备份");
+            try {
+                com.google.gson.JsonObject accounts = includeNetDisk ? NetDiskCredentialStore.exportForBackup() : null;
+                if (accounts != null && accounts.getAsJsonArray("accounts").size() > 0) {
+                    netDiskAccounts = accounts.getAsJsonArray("accounts").size();
+                    if (password == null || password.length < 8) throw new IOException("备份网盘账号需要设置至少 8 位的独立备份密码");
+                    netDisk = NetDiskBackupCrypto.encrypt(accounts.toString(), password).toString().getBytes(StandardCharsets.UTF_8);
+                }
+            } catch (Exception e) {
+                if (e instanceof IOException) throw (IOException) e;
+                throw new IOException("网盘账号加密失败", e);
+            }
             String warningText = warning.toString();
             byte[] data = backup.toString().getBytes(StandardCharsets.UTF_8);
-            byte[] manifest = manifest(shared, login, customCspSourceFiles, customCspFiles, backup.getWebHomeExtensionPreferenceCount(), backup.getWebHomeExtensionSourceCount(), warningText).getBytes(StandardCharsets.UTF_8);
+            byte[] manifest = manifest(shared, login, customCspSourceFiles, customCspFiles, backup.getWebHomeExtensionPreferenceCount(), backup.getWebHomeExtensionSourceCount(), warningText, netDiskAccounts).getBytes(StandardCharsets.UTF_8);
             long total = data.length + manifest.length + appFilesSize(Path.files(), Path.files());
+            if (netDisk != null) total += netDisk.length;
             if (shared != null) total += shared.getFile().length();
             if (login != null) total += login.getFile().length();
             Counter counter = new Counter(total, progress);
-            try (ZipOutputStream output = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(Path.create(target)), BUFFER_SIZE))) {
+            File parent = target.getAbsoluteFile().getParentFile();
+            if (parent != null && !parent.isDirectory() && !parent.mkdirs()) throw new IOException("无法创建备份目录");
+            pending = File.createTempFile(".webhtv-backup-", ".tmp", parent);
+            try (ZipOutputStream output = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(pending), BUFFER_SIZE))) {
                 addBytes(output, DATA, data, counter);
                 addBytes(output, MANIFEST, manifest, counter);
                 if (shared != null) addFile(output, SHARED, shared.getFile(), counter);
                 if (login != null) addFile(output, LOGIN, login.getFile(), counter);
+                if (netDisk != null) addBytes(output, NETDISK, netDisk, counter);
                 addAppFiles(output, Path.files(), Path.files(), counter);
             }
+            // Os.rename is atomic on the same filesystem and is available from minSdk 21;
+            // pending is deliberately created beside target so replacement cannot cross volumes.
+            android.system.Os.rename(pending.getAbsolutePath(), target.getAbsolutePath());
+            pending = null;
             notifyProgress(progress, warningText.isEmpty() ? "备份完成" : "备份完成，但部分数据未写入", 100, target.length(), target.length());
             SpiderDebug.log("backup", "create complete file=%s size=%d warning=%s", target.getAbsolutePath(), target.length(), warningText);
             return new CreateResult(warningText);
         } catch (Throwable e) {
-            Path.clear(target);
             if (e instanceof IOException) throw (IOException) e;
             throw new IOException(e);
         } finally {
+            Path.clear(pending);
             if (shared != null) shared.delete();
             if (login != null) login.delete();
+            if (password != null) java.util.Arrays.fill(password, '\0');
         }
     }
 
     public static RestoreResult restore(File source) throws IOException {
-        return restore(source, null);
+        return restore(source, null, null);
     }
 
     public static RestoreResult restore(File source, Progress progress) throws IOException {
+        return restore(source, progress, null);
+    }
+
+    public static RestoreResult restore(File source, Progress progress, char[] password) throws IOException {
+        try {
+            return restoreInternal(source, progress, password);
+        } finally {
+            if (password != null) java.util.Arrays.fill(password, '\0');
+        }
+    }
+
+    private static RestoreResult restoreInternal(File source, Progress progress, char[] password) throws IOException {
         long sourceSize = source == null ? 0 : source.length();
         notifyProgress(progress, "读取备份文件", 5, sourceSize, sourceSize);
-        if (!isZip(source)) return restoreLegacy(source, progress);
+        if (!isZip(source)) {
+            try {
+                return restoreLegacy(source, progress);
+            } finally {
+                if (password != null) java.util.Arrays.fill(password, '\0');
+            }
+        }
         File shared = null;
         File login = null;
+        File stagedAppFiles = new File(Path.cache(), "webhtv-app-restore-" + System.nanoTime());
+        if (!stagedAppFiles.mkdirs()) {
+            if (password != null) java.util.Arrays.fill(password, '\0');
+            throw new IOException("无法创建备份暂存目录");
+        }
         String json = "";
         String manifestJson = "";
+        String encryptedNetDisk = "";
         int appFiles = 0;
         byte[] buffer = new byte[BUFFER_SIZE];
         try {
@@ -176,11 +257,13 @@ public final class AppBackup {
                         shared = extractTemp(input, "webhtv-shared-restore-", buffer);
                     } else if (LOGIN.equals(name)) {
                         login = extractTemp(input, "webhtv-login-restore-", buffer);
+                    } else if (NETDISK.equals(name)) {
+                        encryptedNetDisk = new String(readEntry(input, buffer), StandardCharsets.UTF_8);
                     } else if (name.startsWith(APP_FILES)) {
                         String relative = safe(name.substring(APP_FILES.length()));
                         if (!relative.isEmpty()) {
-                            File target = new File(Path.files(), relative).getCanonicalFile();
-                            if (inside(Path.files().getCanonicalFile(), target)) {
+                            File target = new File(stagedAppFiles, relative).getCanonicalFile();
+                            if (inside(stagedAppFiles.getCanonicalFile(), target)) {
                                 copyEntry(input, target, buffer);
                                 appFiles++;
                             }
@@ -193,14 +276,29 @@ public final class AppBackup {
         } catch (Throwable e) {
             Path.clear(shared);
             Path.clear(login);
+            Path.clear(stagedAppFiles);
+            if (password != null) java.util.Arrays.fill(password, '\0');
             if (e instanceof IOException) throw (IOException) e;
             throw new IOException(e);
         }
-        Backup backup = Backup.objectFrom(json);
         try {
+            Backup backup = Backup.objectFrom(json);
             if (backup.getConfig().isEmpty()) throw new IOException("备份缺少接口配置数据");
+            String netDiskJson = "";
+            if (!encryptedNetDisk.isEmpty()) {
+                if (password == null || password.length < 8) throw new IOException("此备份包含已加密的网盘账号，请输入创建备份时设置的独立备份密码");
+                try {
+                    com.google.gson.JsonObject cipher = App.gson().fromJson(encryptedNetDisk, com.google.gson.JsonObject.class);
+                    netDiskJson = NetDiskBackupCrypto.decrypt(cipher, password);
+                    com.google.gson.JsonObject accounts = JsonParser.parseString(netDiskJson).getAsJsonObject();
+                    if (!accounts.has("accounts") || !accounts.get("accounts").isJsonArray()) throw new IllegalArgumentException("网盘账号列表格式错误");
+                } catch (Exception e) {
+                    throw new IOException("网盘备份密码错误或加密数据损坏", e);
+                }
+            }
             String warning = validateManifest(manifestJson, shared, backup);
             StringBuilder restoreWarning = new StringBuilder(warning);
+            restoreStagedAppFiles(stagedAppFiles, Path.files());
             notifyProgress(progress, "恢复共享数据文件", 55, sourceSize, sourceSize);
             int sharedFiles = 0;
             try {
@@ -219,6 +317,13 @@ public final class AppBackup {
             }
             notifyProgress(progress, "恢复数据库和设置", 85, sourceSize, sourceSize);
             backup.restore(true);
+            if (!netDiskJson.isEmpty()) {
+                try {
+                    NetDiskCredentialStore.restoreFromBackup(netDiskJson);
+                } catch (Exception e) {
+                    throw new IOException("网盘账号恢复失败", e);
+                }
+            }
             reload();
             if (restoreWarning.length() > 0) restoreWarning.append("，其余可用数据已恢复");
             String warningText = restoreWarning.toString();
@@ -228,7 +333,18 @@ public final class AppBackup {
         } finally {
             Path.clear(shared);
             Path.clear(login);
+            Path.clear(stagedAppFiles);
+            if (password != null) java.util.Arrays.fill(password, '\0');
         }
+    }
+
+    public static boolean requiresNetDiskPassword(File source) throws IOException {
+        if (!isZip(source)) return false;
+        try (ZipInputStream input = new ZipInputStream(new BufferedInputStream(new FileInputStream(source), BUFFER_SIZE))) {
+            ZipEntry entry;
+            while ((entry = input.getNextEntry()) != null) if (NETDISK.equals(safe(entry.getName()))) return true;
+        }
+        return false;
     }
 
     private static RestoreResult restoreLegacy(File source, Progress progress) throws IOException {
@@ -259,10 +375,10 @@ public final class AppBackup {
         Backup.refreshWebHomeExtensions();
     }
 
-    private static String manifest(SyncFiles.Archive shared, LoginStateSync.Archive login, int customCspSourceFiles, int customCspFiles, int webHomeExtensionPrefs, int webHomeExtensionSources, String warning) {
+    private static String manifest(SyncFiles.Archive shared, LoginStateSync.Archive login, int customCspSourceFiles, int customCspFiles, int webHomeExtensionPrefs, int webHomeExtensionSources, String warning, int netDiskAccounts) {
         JsonObject object = new JsonObject();
         object.addProperty("app", "WebHTV");
-        object.addProperty("version", 3);
+        object.addProperty("version", 4);
         object.addProperty("createdAt", System.currentTimeMillis());
         object.addProperty("sharedFiles", shared == null ? 0 : shared.getCount());
         object.addProperty("loginStateFiles", login == null ? 0 : login.getCount());
@@ -270,6 +386,8 @@ public final class AppBackup {
         object.addProperty("customCspFiles", customCspFiles);
         object.addProperty("webHomeExtensionPrefs", webHomeExtensionPrefs);
         object.addProperty("webHomeExtensionSources", webHomeExtensionSources);
+        object.addProperty("netDiskAccounts", netDiskAccounts);
+        object.addProperty("netDiskCredentialsEncrypted", netDiskAccounts > 0);
         object.addProperty("warning", warning == null ? "" : warning);
         return App.gson().toJson(object);
     }
@@ -395,6 +513,32 @@ public final class AppBackup {
         try (BufferedOutputStream output = new BufferedOutputStream(new FileOutputStream(Path.create(target)), BUFFER_SIZE)) {
             int read;
             while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+        }
+    }
+
+    private static void restoreStagedAppFiles(File staged, File destination) throws IOException {
+        File[] files = staged.listFiles();
+        if (files == null) return;
+        for (File file : files) restoreStagedEntry(staged, file, destination);
+    }
+
+    private static void restoreStagedEntry(File root, File entry, File destination) throws IOException {
+        if (entry.isDirectory()) {
+            File[] children = entry.listFiles();
+            if (children != null) for (File child : children) restoreStagedEntry(root, child, destination);
+            return;
+        }
+        if (!entry.isFile()) return;
+        String relative = root.toPath().relativize(entry.toPath()).toString();
+        File target = new File(destination, relative).getCanonicalFile();
+        if (!inside(destination.getCanonicalFile(), target)) throw new IOException("备份文件路径无效");
+        File parent = target.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) throw new IOException("无法创建恢复目录");
+        try (FileInputStream input = new FileInputStream(entry); FileOutputStream output = new FileOutputStream(target)) {
+            byte[] buffer = new byte[BUFFER_SIZE];
+            int read;
+            while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+            output.getFD().sync();
         }
     }
 

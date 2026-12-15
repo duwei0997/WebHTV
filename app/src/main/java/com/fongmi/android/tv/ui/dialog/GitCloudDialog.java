@@ -62,6 +62,7 @@ import com.fongmi.android.tv.gitcloud.drive.JGitDriveEngine;
 import com.fongmi.android.tv.gitcloud.provider.GitCloudProvider;
 import com.fongmi.android.tv.gitcloud.provider.GitCloudProviders;
 import com.fongmi.android.tv.gitcloud.secure.GitCloudTokenStore;
+import com.fongmi.android.tv.netdisk.NetDiskCredentialStore;
 import com.fongmi.android.tv.ui.custom.SafeScrollEditText;
 import com.fongmi.android.tv.ui.custom.SettingClipboardOverlay;
 import com.fongmi.android.tv.utils.AppBackup;
@@ -1770,8 +1771,13 @@ public class GitCloudDialog extends BaseAlertDialog {
     private void backup() {
         if (!requireAccount("备份需要先添加账号")) return;
         if (repo == null || !repo.privateRepo) return;
+        if (NetDiskCredentialStore.get().isEmpty()) backup(null);
+        else BackupPasswordDialog.request(requireContext(), true, this::backup);
+    }
+
+    private void backup(char[] password) {
         run("生成备份中", () -> {
-            File archive = AppBackup.createTemp((stage, percent, bytes, total) -> updateProgress(progressText(stage, bytes, total), percent, percent <= 0));
+            File archive = AppBackup.createTemp((stage, percent, bytes, total) -> updateProgress(progressText(stage, bytes, total), percent, percent <= 0), password);
             String name = AppBackup.fileName();
             String zip = GitCloudPaths.backupDir() + "/" + name;
             CommitResult result;
@@ -1825,10 +1831,10 @@ public class GitCloudDialog extends BaseAlertDialog {
         if (selected != null) source = "将恢复已勾选的备份：\n" + selected.name;
         else if (selectedFiles.isEmpty()) source = "未勾选备份，将自动使用最新一次备份。";
         else source = "当前勾选包含文件夹、非备份文件或多个项目，将忽略当前选择并自动使用最新一次备份。";
-        ChoiceDialog.showConfirm(getChildFragmentManager(), "恢复备份", source + "\n\n恢复内容包括数据库、设置、登录态、MPV 配置及共享数据文件。已有同名数据会被覆盖。", "恢复", this::restoreBackup);
+        ChoiceDialog.showConfirm(getChildFragmentManager(), "恢复备份", source + "\n\n恢复内容包括数据库、设置、登录态、MPV 配置及共享数据文件。已有同名数据会被覆盖。", "恢复", () -> BackupPasswordDialog.request(requireContext(), false, this::restoreBackup));
     }
 
-    private void restoreBackup() {
+    private void restoreBackup(char[] password) {
         run("查找备份中", () -> {
             GitFile backup = validSelectedBackup();
             if (backup == null) backup = latestBackup();
@@ -1837,10 +1843,11 @@ public class GitCloudDialog extends BaseAlertDialog {
             try {
                 downloadRemoteFile(backup, archive);
                 updateProgress("恢复 " + backup.name, 100, true);
-                AppBackup.RestoreResult result = AppBackup.restore(archive, (stage, percent, bytes, total) -> updateProgress(progressText(stage, bytes, total), percent, percent <= 0));
+                AppBackup.RestoreResult result = AppBackup.restore(archive, (stage, percent, bytes, total) -> updateProgress(progressText(stage, bytes, total), percent, percent <= 0), password);
                 App.post(() -> Notify.show(result.hasWarning() ? "恢复完成，但存在缺失：" + result.warning : "恢复完成：" + result.fileCount() + " 个文件及完整应用数据"));
             } finally {
                 Path.clear(archive);
+                if (password != null) java.util.Arrays.fill(password, '\0');
             }
         });
     }

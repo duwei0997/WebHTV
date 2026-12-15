@@ -24,6 +24,15 @@ public class LoginStateLearningNoiseTest {
     }
 
     @Test
+    public void excludesNetDiskCredentialsAndLocalFallbackKeyFromGenericLoginSync() {
+        assertTrue(LoginStateSync.isIgnoredLearningPath("app/files/net_disk_accounts.json"));
+        assertTrue(LoginStateSync.isIgnoredLearningPath("app/shared_prefs/net_disk_credentials.xml"));
+        assertTrue(LoginStateSync.isIgnoredLearningPath("app/no_backup/net_disk.key"));
+        assertTrue(LoginStateSync.isIgnoredLearningPath("files/net_disk_accounts.json.tmp"));
+        assertFalse(LoginStateSync.isIgnoredLearningPath("app/shared_prefs/login.xml"));
+    }
+
+    @Test
     public void keepsPossibleLoginStateTextAndStructuredFiles() {
         assertFalse(LoginStateSync.isIgnoredLearningPath("app/files/cookies.txt"));
         assertFalse(LoginStateSync.isIgnoredLearningPath("app/files/token.json"));

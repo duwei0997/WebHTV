@@ -37,6 +37,8 @@ import com.fongmi.android.tv.ui.dialog.HistoryDialog;
 import com.fongmi.android.tv.ui.dialog.LiveDialog;
 import com.fongmi.android.tv.ui.dialog.RestoreDialog;
 import com.fongmi.android.tv.ui.dialog.BackupProgressDialog;
+import com.fongmi.android.tv.ui.dialog.BackupPasswordDialog;
+import com.fongmi.android.tv.netdisk.NetDiskCredentialStore;
 import com.fongmi.android.tv.ui.dialog.SiteDialog;
 import com.fongmi.android.tv.ui.dialog.ViewingStatsDialog;
 import com.fongmi.android.tv.utils.AppVersion;
@@ -325,8 +327,14 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
 
     private void onBackup(View view) {
         PermissionUtil.requestFile(this, allGranted -> {
-            BackupProgressDialog progress = BackupProgressDialog.open(getSupportFragmentManager(), "备份应用数据");
-            AppDatabase.backup(new Callback() {
+            if (NetDiskCredentialStore.get().isEmpty()) startBackup(null);
+            else BackupPasswordDialog.request(this, true, this::startBackup);
+        });
+    }
+
+    private void startBackup(char[] password) {
+        BackupProgressDialog progress = BackupProgressDialog.open(getSupportFragmentManager(), "备份应用数据");
+        AppDatabase.backup(new Callback() {
             @Override
             public void success() {
                 progress.finish();
@@ -338,8 +346,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
                 progress.finish();
                 Notify.show(R.string.backup_fail);
             }
-            }, progress::update);
-        });
+        }, progress::update, password);
     }
 
     private void onRestore(View view) {

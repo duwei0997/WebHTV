@@ -5,8 +5,15 @@ import android.content.SharedPreferences;
 
 import com.fongmi.android.tv.App;
 import com.github.catvod.utils.Path;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
 /**
@@ -50,6 +57,90 @@ public final class NetDiskCredentialStore {
 
     private static File file() {
         return Path.files(FILE_NAME);
+    }
+
+    /** 明文仅供立即交给备份加密器，不写入磁盘或日志。 */
+    public static synchronized JsonObject exportForBackup() {
+        JsonObject root = new JsonObject();
+        JsonArray accounts = new JsonArray();
+        for (NetDiskAccount account : get().getAccounts()) {
+            JsonObject item = account.toJson();
+            item.addProperty("password", getPassword(account.getId()));
+            accounts.add(item);
+        }
+        root.add("accounts", accounts);
+        return root;
+    }
+
+    /** 完整替换账号清单，并把密码重新加密到当前设备的本地密钥中。 */
+    public static synchronized int restoreFromBackup(String text) throws Exception {
+        JsonElement parsed = JsonParser.parseString(text == null ? "" : text);
+        if (parsed == null || !parsed.isJsonObject()) throw new IllegalArgumentException("网盘备份内容无效");
+        JsonElement list = parsed.getAsJsonObject().get("accounts");
+        if (list == null || !list.isJsonArray()) throw new IllegalArgumentException("网盘备份缺少账号列表");
+        NetDiskStore restored = NetDiskStore.empty();
+        java.util.Map<String, String> passwords = new java.util.LinkedHashMap<>();
+        java.util.Set<String> ids = new java.util.HashSet<>();
+        for (JsonElement element : list.getAsJsonArray()) {
+            if (!element.isJsonObject()) throw new IllegalArgumentException("网盘备份账号格式无效");
+            JsonObject object = element.getAsJsonObject();
+            NetDiskAccount account = NetDiskAccount.fromJson(object);
+            if (account == null || !account.isUsable() || !ids.add(account.getId())) throw new IllegalArgumentException("网盘备份账号无效或重复");
+            String password = object.has("password") && !object.get("password").isJsonNull() ? object.get("password").getAsString() : "";
+            account.setPassword("");
+            restored.put(account);
+            passwords.put(account.getId(), password);
+        }
+        SharedPreferences preferences = prefs();
+        java.util.Map<String, ?> previous = new java.util.HashMap<>(preferences.getAll());
+        File accountFile = file();
+        byte[] previousFile = accountFile.isFile() ? readFile(accountFile) : null;
+        byte[] restoredFile = restored.toJson().getBytes(StandardCharsets.UTF_8);
+        try {
+            writeChecked(accountFile, restoredFile);
+            SharedPreferences.Editor editor = preferences.edit();
+            for (String existing : previous.keySet()) if (existing.startsWith(ALIAS_PREFIX)) editor.remove(existing);
+            for (java.util.Map.Entry<String, String> entry : passwords.entrySet()) {
+                editor.putString(key(entry.getKey()), NetDiskCrypto.encrypt(entry.getValue()));
+            }
+            if (!editor.commit()) throw new IllegalStateException("无法保存网盘密码");
+        } catch (Exception error) {
+            if (previousFile == null) {
+                if (accountFile.exists() && !accountFile.delete()) throw new IllegalStateException("恢复账号清单失败", error);
+            } else {
+                writeChecked(accountFile, previousFile);
+            }
+            SharedPreferences.Editor rollback = preferences.edit();
+            for (String existing : preferences.getAll().keySet()) if (existing.startsWith(ALIAS_PREFIX)) rollback.remove(existing);
+            for (java.util.Map.Entry<String, ?> entry : previous.entrySet()) {
+                if (entry.getKey().startsWith(ALIAS_PREFIX) && entry.getValue() instanceof String) rollback.putString(entry.getKey(), (String) entry.getValue());
+            }
+            if (!rollback.commit()) throw new IllegalStateException("网盘凭据回滚失败", error);
+            throw error;
+        }
+        cache = restored;
+        NetDiskSession.get().close();
+        return restored.size();
+    }
+
+    private static void writeChecked(File target, byte[] data) throws Exception {
+        File parent = target.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) throw new java.io.IOException("无法创建网盘账号目录");
+        try (java.io.FileOutputStream output = new java.io.FileOutputStream(target)) {
+            output.write(data);
+            output.flush();
+            output.getFD().sync();
+        }
+        if (!java.util.Arrays.equals(data, readFile(target))) throw new IOException("网盘账号清单写入校验失败");
+    }
+
+    private static byte[] readFile(File file) throws IOException {
+        try (FileInputStream input = new FileInputStream(file); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+            return output.toByteArray();
+        }
     }
 
     // ------------------------------------------------------------------ 密码

@@ -101,6 +101,13 @@ public final class SmbNetDiskClient implements NetDiskClient {
     }
 
     @Override
+    public List<NetDiskEntry> listForMutation(String path) throws Exception {
+        List<NetDiskEntry> entries = list(path);
+        if (entries.size() >= MAX_ENTRIES) throw new IllegalStateException("目录枚举达到上限，无法确认删除结果或名称冲突");
+        return entries;
+    }
+
+    @Override
     public InputStream open(String path, long start, long end) throws Exception {
         ensureConnected();
         synchronized (lock) {
@@ -205,9 +212,11 @@ public final class SmbNetDiskClient implements NetDiskClient {
     public void delete(String path, boolean directory) throws Exception {
         String relative = NetDiskFileOperations.checkedPath(path, '\\');
         if (relative.isEmpty()) throw new IllegalArgumentException("禁止删除账号根");
-        try (SmbNetDiskClient worker = new SmbNetDiskClient(account)) {
-            worker.connect();
-            worker.deleteTree(relative, directory);
+        // The caller runs writes through openIndependent(), so reuse this dedicated SMB session
+        // for every selected entry instead of reconnecting and authenticating for each delete.
+        ensureConnected();
+        synchronized (lock) {
+            deleteTree(relative, directory);
         }
     }
 
