@@ -251,8 +251,12 @@ public class GitCloudDialog extends BaseAlertDialog {
         });
     }
 
+    private File pendingRestoreArchive;
+    private androidx.appcompat.app.AlertDialog restorePasswordDialog;
+
     @Override
     public void onDestroyView() {
+        cancelPendingRestorePrompt();
         if (clipboardOverlay != null) clipboardOverlay.detach();
         clipboardOverlay = null;
         if (callback != null) callback.run();
@@ -1771,13 +1775,12 @@ public class GitCloudDialog extends BaseAlertDialog {
     private void backup() {
         if (!requireAccount("备份需要先添加账号")) return;
         if (repo == null || !repo.privateRepo) return;
-        if (NetDiskCredentialStore.get().isEmpty()) backup(null);
-        else BackupPasswordDialog.request(requireContext(), true, this::backup);
+        startBackup();
     }
 
-    private void backup(char[] password) {
+    private void startBackup() {
         run("生成备份中", () -> {
-            File archive = AppBackup.createTemp((stage, percent, bytes, total) -> updateProgress(progressText(stage, bytes, total), percent, percent <= 0), password);
+            File archive = AppBackup.createTemp((stage, percent, bytes, total) -> updateProgress(progressText(stage, bytes, total), percent, percent <= 0));
             String name = AppBackup.fileName();
             String zip = GitCloudPaths.backupDir() + "/" + name;
             CommitResult result;
@@ -1831,10 +1834,11 @@ public class GitCloudDialog extends BaseAlertDialog {
         if (selected != null) source = "将恢复已勾选的备份：\n" + selected.name;
         else if (selectedFiles.isEmpty()) source = "未勾选备份，将自动使用最新一次备份。";
         else source = "当前勾选包含文件夹、非备份文件或多个项目，将忽略当前选择并自动使用最新一次备份。";
-        ChoiceDialog.showConfirm(getChildFragmentManager(), "恢复备份", source + "\n\n恢复内容包括数据库、设置、登录态、MPV 配置及共享数据文件。已有同名数据会被覆盖。", "恢复", () -> BackupPasswordDialog.request(requireContext(), false, this::restoreBackup));
+        ChoiceDialog.showConfirm(getChildFragmentManager(), "恢复备份", source + "\n\n恢复内容包括数据库、设置、登录态、MPV 配置及共享数据文件。已有同名数据会被覆盖。", "恢复", this::restoreBackup);
     }
 
-    private void restoreBackup(char[] password) {
+    private void restoreBackup() {
+        final File[] encryptedArchive = {null};
         run("查找备份中", () -> {
             GitFile backup = validSelectedBackup();
             if (backup == null) backup = latestBackup();
@@ -1842,14 +1846,63 @@ public class GitCloudDialog extends BaseAlertDialog {
             File archive = File.createTempFile("webhtv-git-restore-", ".zip", Path.cache());
             try {
                 downloadRemoteFile(backup, archive);
-                updateProgress("恢复 " + backup.name, 100, true);
-                AppBackup.RestoreResult result = AppBackup.restore(archive, (stage, percent, bytes, total) -> updateProgress(progressText(stage, bytes, total), percent, percent <= 0), password);
-                App.post(() -> Notify.show(result.hasWarning() ? "恢复完成，但存在缺失：" + result.warning : "恢复完成：" + result.fileCount() + " 个文件及完整应用数据"));
+                if (!AppBackup.isBackupArchive(archive)) throw new IllegalStateException("下载的文件不是有效备份");
+                if (AppBackup.requiresNetDiskPassword(archive)) {
+                    encryptedArchive[0] = archive;
+                    archive = null;
+                    return;
+                }
+                restoreDownloaded(archive, null);
             } finally {
-                Path.clear(archive);
-                if (password != null) java.util.Arrays.fill(password, '\0');
+                if (archive != null) Path.clear(archive);
             }
+        }, () -> {
+            if (encryptedArchive[0] != null) requestOldRestorePassword(encryptedArchive[0]);
         });
+    }
+
+    private void requestOldRestorePassword(File archive) {
+        if (!isAdded() || binding == null || getParentFragmentManager().isStateSaved()
+                || getViewLifecycleOwner().getLifecycle().getCurrentState() == androidx.lifecycle.Lifecycle.State.DESTROYED) {
+            Path.clear(archive);
+            return;
+        }
+        pendingRestoreArchive = archive;
+        restorePasswordDialog = OldBackupPasswordDialog.request(requireContext(), getViewLifecycleOwner(), secret -> {
+            pendingRestoreArchive = null;
+            if (!isAdded() || binding == null || busy) {
+                java.util.Arrays.fill(secret, '\0');
+                Path.clear(archive);
+                return;
+            }
+            run("恢复备份中", () -> {
+                try {
+                    restoreDownloaded(archive, secret);
+                } finally {
+                    java.util.Arrays.fill(secret, '\0');
+                    Path.clear(archive);
+                }
+            });
+        }, () -> {
+            if (pendingRestoreArchive == archive) pendingRestoreArchive = null;
+            Path.clear(archive);
+        });
+    }
+
+    private void restoreDownloaded(File archive, char[] password) throws Exception {
+        updateProgress("恢复 " + archive.getName(), 100, true);
+        AppBackup.RestoreResult result = AppBackup.restore(archive, (stage, percent, bytes, total) -> updateProgress(progressText(stage, bytes, total), percent, percent <= 0), password);
+        App.post(() -> {
+            if (!isAdded() || binding == null) return;
+            Notify.show(result.hasWarning() ? "恢复完成，但存在缺失：" + result.warning : "恢复完成：" + result.fileCount() + " 个文件及完整应用数据");
+        });
+    }
+
+    private void cancelPendingRestorePrompt() {
+        if (restorePasswordDialog != null) restorePasswordDialog.dismiss();
+        restorePasswordDialog = null;
+        if (pendingRestoreArchive != null) Path.clear(pendingRestoreArchive);
+        pendingRestoreArchive = null;
     }
 
     private GitFile validSelectedBackup() {
@@ -2072,7 +2125,11 @@ public class GitCloudDialog extends BaseAlertDialog {
     }
 
     private void run(String status, CheckedRunnable runnable) {
-        if (busy) return;
+        run(status, runnable, null);
+    }
+
+    private void run(String status, CheckedRunnable runnable, Runnable onComplete) {
+        if (busy || !isAdded() || binding == null) return;
         busy = true;
         updateProgress(status, 0, true);
         setStatus(status);
@@ -2081,12 +2138,14 @@ public class GitCloudDialog extends BaseAlertDialog {
             try {
                 runnable.run();
                 App.post(() -> {
+                    if (!isAdded() || binding == null) return;
                     updateProgress("完成", 100, false);
                     setStatus("完成");
                 });
             } catch (Throwable e) {
                 SpiderDebug.log("git-cloud", e);
                 App.post(() -> {
+                    if (!isAdded() || binding == null) return;
                     updateProgress("", 0, false);
                     setStatus(e.getMessage());
                     Notify.show(e.getMessage());
@@ -2095,7 +2154,8 @@ public class GitCloudDialog extends BaseAlertDialog {
                 App.post(() -> {
                     busy = false;
                     if ("完成".contentEquals(progressMessage)) updateProgress("", 0, false);
-                    render();
+                    if (isAdded() && binding != null) render();
+                    if (onComplete != null) onComplete.run();
                 });
             }
         });

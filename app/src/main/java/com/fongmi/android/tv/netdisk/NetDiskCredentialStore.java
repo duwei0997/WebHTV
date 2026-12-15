@@ -8,7 +8,6 @@ import com.github.catvod.utils.Path;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -59,7 +58,7 @@ public final class NetDiskCredentialStore {
         return Path.files(FILE_NAME);
     }
 
-    /** 明文仅供立即交给备份加密器，不写入磁盘或日志。 */
+    /** 导出供手动备份 ZIP 使用的明文凭据；应用本地密码仍使用加密存储。 */
     public static synchronized JsonObject exportForBackup() {
         JsonObject root = new JsonObject();
         JsonArray accounts = new JsonArray();
@@ -74,18 +73,13 @@ public final class NetDiskCredentialStore {
 
     /** 完整替换账号清单，并把密码重新加密到当前设备的本地密钥中。 */
     public static synchronized int restoreFromBackup(String text) throws Exception {
-        JsonElement parsed = JsonParser.parseString(text == null ? "" : text);
-        if (parsed == null || !parsed.isJsonObject()) throw new IllegalArgumentException("网盘备份内容无效");
-        JsonElement list = parsed.getAsJsonObject().get("accounts");
-        if (list == null || !list.isJsonArray()) throw new IllegalArgumentException("网盘备份缺少账号列表");
+        JsonObject parsed = NetDiskBackupFormat.parseAccounts(text);
+        JsonArray list = parsed.getAsJsonArray("accounts");
         NetDiskStore restored = NetDiskStore.empty();
         java.util.Map<String, String> passwords = new java.util.LinkedHashMap<>();
-        java.util.Set<String> ids = new java.util.HashSet<>();
-        for (JsonElement element : list.getAsJsonArray()) {
-            if (!element.isJsonObject()) throw new IllegalArgumentException("网盘备份账号格式无效");
+        for (JsonElement element : list) {
             JsonObject object = element.getAsJsonObject();
             NetDiskAccount account = NetDiskAccount.fromJson(object);
-            if (account == null || !account.isUsable() || !ids.add(account.getId())) throw new IllegalArgumentException("网盘备份账号无效或重复");
             String password = object.has("password") && !object.get("password").isJsonNull() ? object.get("password").getAsString() : "";
             account.setPassword("");
             restored.put(account);

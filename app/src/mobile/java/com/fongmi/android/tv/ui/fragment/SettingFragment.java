@@ -36,8 +36,6 @@ import com.fongmi.android.tv.ui.dialog.HistoryDialog;
 import com.fongmi.android.tv.ui.dialog.LiveDialog;
 import com.fongmi.android.tv.ui.dialog.RestoreDialog;
 import com.fongmi.android.tv.ui.dialog.BackupProgressDialog;
-import com.fongmi.android.tv.ui.dialog.BackupPasswordDialog;
-import com.fongmi.android.tv.netdisk.NetDiskCredentialStore;
 import com.fongmi.android.tv.ui.dialog.SiteDialog;
 import com.fongmi.android.tv.utils.AppVersion;
 import com.fongmi.android.tv.utils.FileUtil;
@@ -302,18 +300,15 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
     }
 
     private void onBackup(View view) {
-        PermissionUtil.requestFile(this, allGranted -> {
-            if (NetDiskCredentialStore.get().isEmpty()) startBackup(null);
-            else BackupPasswordDialog.request(requireContext(), true, this::startBackup);
-        });
+        PermissionUtil.requestFile(this, allGranted -> startBackup());
     }
 
-    private void startBackup(char[] password) {
+    private void startBackup() {
         BackupProgressDialog progress = BackupProgressDialog.open(getParentFragmentManager(), "备份应用数据");
         AppDatabase.backup(new Callback() {
             @Override public void success() { progress.finish(); Notify.show(R.string.backup_success); }
             @Override public void error() { progress.finish(); Notify.show(R.string.backup_fail); }
-        }, progress::update, password);
+        }, progress::update);
     }
 
     private void onRestore(View view) {

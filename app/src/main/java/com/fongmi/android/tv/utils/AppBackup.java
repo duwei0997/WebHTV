@@ -11,7 +11,7 @@ import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.netdisk.NetDiskBackupCrypto;
 import com.fongmi.android.tv.netdisk.NetDiskCredentialStore;
-import com.google.gson.JsonParser;
+import com.fongmi.android.tv.netdisk.NetDiskBackupFormat;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.utils.Path;
 import com.google.gson.JsonObject;
@@ -26,7 +26,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -43,7 +45,8 @@ public final class AppBackup {
     private static final String MANIFEST = "manifest.json";
     private static final String SHARED = "shared-files.zip";
     private static final String LOGIN = "login-state.zip";
-    private static final String NETDISK = "netdisk-accounts.enc";
+    private static final String NETDISK = NetDiskBackupFormat.PLAIN_ENTRY;
+    private static final String NETDISK_LEGACY = NetDiskBackupFormat.ENCRYPTED_ENTRY;
     private static final String APP_FILES = "app-files/";
     private static final int BUFFER_SIZE = 128 * 1024;
 
@@ -58,6 +61,19 @@ public final class AppBackup {
         if (file == null || !file.isFile()) return false;
         String name = file.getName();
         return isBackupZipName(name) || (name.startsWith("tv-") && name.endsWith(".bk.gz"));
+    }
+
+    /** Validates downloaded ZIP content independently of its temporary local filename. */
+    public static boolean isBackupArchive(File file) {
+        if (file == null || !file.isFile() || file.length() < 4) return false;
+        try (ZipInputStream input = new ZipInputStream(new BufferedInputStream(new FileInputStream(file), BUFFER_SIZE))) {
+            ZipEntry entry;
+            while ((entry = input.getNextEntry()) != null) {
+                if (DATA.equals(safe(entry.getName())) && !entry.isDirectory()) return true;
+            }
+        } catch (IOException ignored) {
+        }
+        return false;
     }
 
     public static boolean isBackupZipName(String name) {
@@ -91,15 +107,17 @@ public final class AppBackup {
     }
 
     public static File createTemp(Progress progress, char[] password) throws IOException {
-        File file = File.createTempFile(PREFIX, SUFFIX, Path.cache());
+        File file = null;
         try {
+            file = File.createTempFile(PREFIX, SUFFIX, Path.cache());
             create(file, progress, password);
             return file;
         } catch (Throwable error) {
             Path.clear(file);
-            if (password != null) java.util.Arrays.fill(password, '\0');
             if (error instanceof IOException) throw (IOException) error;
             throw new IOException(error);
+        } finally {
+            if (password != null) java.util.Arrays.fill(password, '\0');
         }
     }
 
@@ -115,7 +133,7 @@ public final class AppBackup {
         return createInternal(target, progress, password, true);
     }
 
-    /** 自动快照无独立备份密码，仅包含非网盘凭据数据。 */
+    /** 自动快照不包含网盘账号和密码，保留目标设备上的网盘账号。 */
     public static synchronized CreateResult createAutomatic(File target) throws IOException {
         return createInternal(target, null, null, false);
     }
@@ -153,21 +171,22 @@ public final class AppBackup {
                 SpiderDebug.log("backup", "login archive warning error=%s", e.getMessage());
             }
             int netDiskAccounts = 0;
-            if (!includeNetDisk) appendWarning(warning, "自动快照未包含网盘账号和密码，请使用独立备份密码手动备份");
+            if (!includeNetDisk) appendWarning(warning, "自动快照未包含网盘账号和密码，请手动备份");
             try {
                 com.google.gson.JsonObject accounts = includeNetDisk ? NetDiskCredentialStore.exportForBackup() : null;
-                if (accounts != null && accounts.getAsJsonArray("accounts").size() > 0) {
+                if (accounts != null) {
+                    NetDiskBackupFormat.parseAccounts(accounts.toString());
                     netDiskAccounts = accounts.getAsJsonArray("accounts").size();
-                    if (password == null || password.length < 8) throw new IOException("备份网盘账号需要设置至少 8 位的独立备份密码");
-                    netDisk = NetDiskBackupCrypto.encrypt(accounts.toString(), password).toString().getBytes(StandardCharsets.UTF_8);
+                    // Even an empty manual account list must be present to replace accounts on restore.
+                    netDisk = accounts.toString().getBytes(StandardCharsets.UTF_8);
                 }
             } catch (Exception e) {
                 if (e instanceof IOException) throw (IOException) e;
-                throw new IOException("网盘账号加密失败", e);
+                throw new IOException("网盘账号清单生成失败", e);
             }
             String warningText = warning.toString();
             byte[] data = backup.toString().getBytes(StandardCharsets.UTF_8);
-            byte[] manifest = manifest(shared, login, customCspSourceFiles, customCspFiles, backup.getWebHomeExtensionPreferenceCount(), backup.getWebHomeExtensionSourceCount(), warningText, netDiskAccounts).getBytes(StandardCharsets.UTF_8);
+            byte[] manifest = manifest(shared, login, customCspSourceFiles, customCspFiles, backup.getWebHomeExtensionPreferenceCount(), backup.getWebHomeExtensionSourceCount(), warningText, netDiskAccounts, includeNetDisk).getBytes(StandardCharsets.UTF_8);
             long total = data.length + manifest.length + appFilesSize(Path.files(), Path.files());
             if (netDisk != null) total += netDisk.length;
             if (shared != null) total += shared.getFile().length();
@@ -211,19 +230,23 @@ public final class AppBackup {
     }
 
     public static RestoreResult restore(File source, Progress progress, char[] password) throws IOException {
+        return restore(source, progress, password, null);
+    }
+
+    public static RestoreResult restore(File source, Progress progress, char[] password, BeforeRestore beforeRestore) throws IOException {
         try {
-            return restoreInternal(source, progress, password);
+            return restoreInternal(source, progress, password, beforeRestore);
         } finally {
             if (password != null) java.util.Arrays.fill(password, '\0');
         }
     }
 
-    private static RestoreResult restoreInternal(File source, Progress progress, char[] password) throws IOException {
+    private static RestoreResult restoreInternal(File source, Progress progress, char[] password, BeforeRestore beforeRestore) throws IOException {
         long sourceSize = source == null ? 0 : source.length();
         notifyProgress(progress, "读取备份文件", 5, sourceSize, sourceSize);
         if (!isZip(source)) {
             try {
-                return restoreLegacy(source, progress);
+                return restoreLegacy(source, progress, beforeRestore);
             } finally {
                 if (password != null) java.util.Arrays.fill(password, '\0');
             }
@@ -238,6 +261,8 @@ public final class AppBackup {
         String json = "";
         String manifestJson = "";
         String encryptedNetDisk = "";
+        String plainNetDisk = "";
+        Set<String> entries = new HashSet<>();
         int appFiles = 0;
         byte[] buffer = new byte[BUFFER_SIZE];
         try {
@@ -245,6 +270,8 @@ public final class AppBackup {
                 ZipEntry entry;
                 while ((entry = input.getNextEntry()) != null) {
                     String name = safe(entry.getName());
+                    if (!name.isEmpty() && !entries.add(name)) throw new IOException("备份包含重复条目: " + name);
+                    if (entry.isDirectory() && (NETDISK.equals(name) || NETDISK_LEGACY.equals(name))) throw new IOException("网盘账号条目不是文件");
                     if (name.isEmpty() || entry.isDirectory()) {
                         input.closeEntry();
                         continue;
@@ -258,6 +285,8 @@ public final class AppBackup {
                     } else if (LOGIN.equals(name)) {
                         login = extractTemp(input, "webhtv-login-restore-", buffer);
                     } else if (NETDISK.equals(name)) {
+                        plainNetDisk = new String(readEntry(input, buffer), StandardCharsets.UTF_8);
+                    } else if (NETDISK_LEGACY.equals(name)) {
                         encryptedNetDisk = new String(readEntry(input, buffer), StandardCharsets.UTF_8);
                     } else if (name.startsWith(APP_FILES)) {
                         String relative = safe(name.substring(APP_FILES.length()));
@@ -284,20 +313,32 @@ public final class AppBackup {
         try {
             Backup backup = Backup.objectFrom(json);
             if (backup.getConfig().isEmpty()) throw new IOException("备份缺少接口配置数据");
+            boolean hasPlainNetDisk = entries.contains(NETDISK);
+            boolean hasEncryptedNetDisk = entries.contains(NETDISK_LEGACY);
             String netDiskJson = "";
-            if (!encryptedNetDisk.isEmpty()) {
+            try {
+                NetDiskBackupFormat.validateEntries(manifestJson, hasPlainNetDisk, hasEncryptedNetDisk);
+                if (hasPlainNetDisk) {
+                    NetDiskBackupFormat.parseAccounts(plainNetDisk);
+                    NetDiskBackupFormat.validateAccountCount(manifestJson, plainNetDisk);
+                    netDiskJson = plainNetDisk;
+                }
+            } catch (Exception e) {
+                throw new IOException("网盘备份条目或账号清单无效", e);
+            }
+            if (hasEncryptedNetDisk) {
                 if (password == null || password.length < 8) throw new IOException("此备份包含已加密的网盘账号，请输入创建备份时设置的独立备份密码");
                 try {
                     com.google.gson.JsonObject cipher = App.gson().fromJson(encryptedNetDisk, com.google.gson.JsonObject.class);
                     netDiskJson = NetDiskBackupCrypto.decrypt(cipher, password);
-                    com.google.gson.JsonObject accounts = JsonParser.parseString(netDiskJson).getAsJsonObject();
-                    if (!accounts.has("accounts") || !accounts.get("accounts").isJsonArray()) throw new IllegalArgumentException("网盘账号列表格式错误");
+                    NetDiskBackupFormat.parseAccounts(netDiskJson);
                 } catch (Exception e) {
                     throw new IOException("网盘备份密码错误或加密数据损坏", e);
                 }
             }
             String warning = validateManifest(manifestJson, shared, backup);
             StringBuilder restoreWarning = new StringBuilder(warning);
+            if (beforeRestore != null) beforeRestore.run();
             restoreStagedAppFiles(stagedAppFiles, Path.files());
             notifyProgress(progress, "恢复共享数据文件", 55, sourceSize, sourceSize);
             int sharedFiles = 0;
@@ -342,17 +383,18 @@ public final class AppBackup {
         if (!isZip(source)) return false;
         try (ZipInputStream input = new ZipInputStream(new BufferedInputStream(new FileInputStream(source), BUFFER_SIZE))) {
             ZipEntry entry;
-            while ((entry = input.getNextEntry()) != null) if (NETDISK.equals(safe(entry.getName()))) return true;
+            while ((entry = input.getNextEntry()) != null) if (NETDISK_LEGACY.equals(safe(entry.getName()))) return true;
         }
         return false;
     }
 
-    private static RestoreResult restoreLegacy(File source, Progress progress) throws IOException {
+    private static RestoreResult restoreLegacy(File source, Progress progress, BeforeRestore beforeRestore) throws IOException {
         File restore = Path.cache("restore-legacy");
         try {
             FileUtil.gzipDecompress(source, restore);
             Backup backup = Backup.objectFrom(Path.read(restore));
             if (backup.getConfig().isEmpty()) throw new IOException("旧备份文件无有效配置数据");
+            if (beforeRestore != null) beforeRestore.run();
             notifyProgress(progress, "恢复旧版数据库和设置", 75, source.length(), source.length());
             backup.restore();
             reload();
@@ -375,10 +417,10 @@ public final class AppBackup {
         Backup.refreshWebHomeExtensions();
     }
 
-    private static String manifest(SyncFiles.Archive shared, LoginStateSync.Archive login, int customCspSourceFiles, int customCspFiles, int webHomeExtensionPrefs, int webHomeExtensionSources, String warning, int netDiskAccounts) {
+    private static String manifest(SyncFiles.Archive shared, LoginStateSync.Archive login, int customCspSourceFiles, int customCspFiles, int webHomeExtensionPrefs, int webHomeExtensionSources, String warning, int netDiskAccounts, boolean includeNetDisk) {
         JsonObject object = new JsonObject();
         object.addProperty("app", "WebHTV");
-        object.addProperty("version", 4);
+        NetDiskBackupFormat.addManifestFields(object, netDiskAccounts, includeNetDisk);
         object.addProperty("createdAt", System.currentTimeMillis());
         object.addProperty("sharedFiles", shared == null ? 0 : shared.getCount());
         object.addProperty("loginStateFiles", login == null ? 0 : login.getCount());
@@ -386,8 +428,6 @@ public final class AppBackup {
         object.addProperty("customCspFiles", customCspFiles);
         object.addProperty("webHomeExtensionPrefs", webHomeExtensionPrefs);
         object.addProperty("webHomeExtensionSources", webHomeExtensionSources);
-        object.addProperty("netDiskAccounts", netDiskAccounts);
-        object.addProperty("netDiskCredentialsEncrypted", netDiskAccounts > 0);
         object.addProperty("warning", warning == null ? "" : warning);
         return App.gson().toJson(object);
     }
@@ -570,6 +610,11 @@ public final class AppBackup {
     public interface Progress {
 
         void onProgress(String stage, int percent, long bytes, long total);
+    }
+
+    public interface BeforeRestore {
+
+        void run() throws IOException;
     }
 
     public static final class CreateResult {

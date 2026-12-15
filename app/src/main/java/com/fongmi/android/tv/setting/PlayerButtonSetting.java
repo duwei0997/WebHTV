@@ -29,7 +29,6 @@ public class PlayerButtonSetting {
     public static final String MIRROR = "mirror";
     public static final String LUT = "lut";
     public static final String QUALITY_ENHANCE = "quality_enhance";
-    public static final String KARAOKE = "karaoke";
     public static final String RESET = "reset";
     public static final String REPEAT = "repeat";
     public static final String TEXT = "text";
@@ -49,6 +48,11 @@ public class PlayerButtonSetting {
     public static final String DOWNLOAD = "download";
     public static final String FULLSCREEN = "fullscreen";
     public static final String CHANGE = "change";
+    public static final String TIMER = "timer";
+    public static final String CAST = "cast";
+    public static final String DISC_MENU = "disc_menu";
+    public static final String PAN_DIAGNOSTIC = "pan_diagnostic";
+    public static final String IMMERSIVE_AUDIO = "immersive_audio";
 
     private static final String ORDER = "player_button_order";
     private static final String HIDDEN = "player_button_hidden";
@@ -58,12 +62,14 @@ public class PlayerButtonSetting {
             new Item(PLAYER, R.string.play_exo),
             new Item(DECODE, R.string.play_decode),
             new Item(PLAY_PARAMS, R.string.play_params),
+            new Item(PAN_DIAGNOSTIC, R.string.pan_diagnostic_entry),
             new Item(CODEC_CAPABILITY, R.string.codec_capability_short),
             new Item(SPEED, R.string.play_speed),
             new Item(SCALE, R.string.play_scale),
             new Item(MIRROR, R.string.play_mirror),
             new Item(LUT, R.string.play_lut),
             new Item(QUALITY_ENHANCE, R.string.play_quality_enhance),
+            new Item(IMMERSIVE_AUDIO, R.string.player_immersive_audio_mode),
             new Item(RESET, R.string.play_reset),
             new Item(REPEAT, R.string.play_repeat),
             new Item(TEXT, R.string.play_track_text),
@@ -81,6 +87,9 @@ public class PlayerButtonSetting {
             new Item(NEXT, R.string.play_next),
             new Item(EPISODES, R.string.play_episodes),
             new Item(DOWNLOAD, R.string.offline_download_button),
+            new Item(DISC_MENU, R.string.disc_menu_open),
+            new Item(CAST, R.string.play_cast),
+            new Item(TIMER, R.string.play_timer),
             new Item(FULLSCREEN, R.string.play_fullscreen),
             new Item(CHANGE, R.string.play_change));
 
@@ -181,9 +190,11 @@ public class PlayerButtonSetting {
     }
 
     private static boolean isSupported(String id) {
-        // The Mobile layout places fullscreen elsewhere and has no codec-capability action.
-        // Do not show settings for buttons that are not children of its configurable bar.
-        return BuildConfig.FLAVOR.startsWith("leanback") || (!FULLSCREEN.equals(id) && !CODEC_CAPABILITY.equals(id));
+        // Only list controls actually present in this product's configurable action bar.
+        // Mobile offers timer/immersive audio elsewhere, not in this bottom bar.
+        return BuildConfig.FLAVOR.startsWith("leanback") || (!FULLSCREEN.equals(id)
+                && !CODEC_CAPABILITY.equals(id) && !TIMER.equals(id) && !CAST.equals(id)
+                && !PAN_DIAGNOSTIC.equals(id) && !IMMERSIVE_AUDIO.equals(id));
     }
 
     private static Item find(String id) {

@@ -333,7 +333,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     private MpvPlayer mDiscMenuPlayer;
     private MpvPlayer mCustomButtonPlayer;
     private final Runnable mCustomButtonStateListener = this::updateCustomButtonStates;
-    private final Runnable mDiscMenuStateListener = this::updateDiscMenuTools;
+    private final Runnable mDiscMenuStateListener = this::updateDiscMenuState;
     private PiP mPiP;
     private String mContextWallUrl;
     private String mContextWallLockedUrl;
@@ -1080,6 +1080,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         addActionButton(PlayerButtonSetting.EPISODES, mBinding.control.action.episodes);
         addActionButton(PlayerButtonSetting.DOWNLOAD, mBinding.control.action.download);
         addActionButton(PlayerButtonSetting.CHANGE, mBinding.control.action.change2);
+        addActionButton(PlayerButtonSetting.DISC_MENU, mBinding.control.action.discMenu);
         PlayerButtonSetting.applyOrder(mBinding.control.action.container, mActionButtons);
         setupCustomActionButtons();
     }
@@ -1232,6 +1233,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         applyAbLoopButtonVisibility();
         applyQualityEnhanceButtonVisibility();
         applyDownloadButtonVisibility();
+        mBinding.control.action.discMenu.setVisibility(hasDiscMenu()
+                && PlayerButtonSetting.isVisible(PlayerButtonSetting.DISC_MENU) ? View.VISIBLE : View.GONE);
         updateCustomButtonVisibility();
     }
 
@@ -6597,6 +6600,14 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         mBinding.control.action.video.setVisibility(player().haveTrack(C.TRACK_TYPE_VIDEO) ? View.VISIBLE : View.GONE);
         applyActionButtonVisibility();
         updateAudioStageControls();
+    }
+
+    private void updateDiscMenuState() {
+        updateDiscMenuTools();
+        if (mBinding != null) {
+            mBinding.control.action.discMenu.setVisibility(hasDiscMenu()
+                    && PlayerButtonSetting.isVisible(PlayerButtonSetting.DISC_MENU) ? View.VISIBLE : View.GONE);
+        }
     }
 
     private void updateDiscMenuTools() {

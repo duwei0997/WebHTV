@@ -77,6 +77,8 @@ public final class WebDavBackupDialog {
     /** 当前选中的账号；为 null 时显示账号列表。 */
     private NetDiskAccount account;
     private boolean loading;
+    private File pendingRestoreArchive;
+    private androidx.appcompat.app.AlertDialog restorePasswordDialog;
 
     private WebDavBackupDialog(Context context, FragmentActivity activity, Fragment fragment, Runnable onChanged) {
         this.context = context;
@@ -135,6 +137,7 @@ public final class WebDavBackupDialog {
         root.addView(actionRow);
 
         dialog.setContentView(root);
+        dialog.setOnDismissListener(ignored -> cancelPendingRestorePrompt());
         expandSheet();
         dialog.show();
         showAccounts();
@@ -297,22 +300,21 @@ public final class WebDavBackupDialog {
                 Notify.show(R.string.webdav_backup_need_permission);
                 return;
             }
-            if (NetDiskCredentialStore.get().isEmpty()) startBackupTask(target, null);
-            else BackupPasswordDialog.request(context, true, password -> startBackupTask(target, password));
+            startBackupTask(target);
         });
     }
 
-    private void startBackupTask(NetDiskAccount target, char[] password) {
+    private void startBackupTask(NetDiskAccount target) {
         BackupProgressDialog progress = BackupProgressDialog.open(manager(), ResUtil.getString(R.string.webdav_backup_now));
-        Task.execute(() -> runBackup(target, progress, password));
+        Task.execute(() -> runBackup(target, progress));
     }
 
-    private void runBackup(NetDiskAccount target, BackupProgressDialog progress, char[] password) {
+    private void runBackup(NetDiskAccount target, BackupProgressDialog progress) {
         WebDavBackupClient client = null;
         File temp = null;
         try {
             progress.update(ResUtil.getString(R.string.webdav_backup_stage_pack), 0, 0, 0);
-            temp = AppBackup.createTemp(progress::update, password);
+            temp = AppBackup.createTemp(progress::update);
             long size = temp.length();
             progress.update(ResUtil.getString(R.string.webdav_backup_stage_connect), 0, 0, 0);
             client = new WebDavBackupClient(target);
@@ -378,14 +380,12 @@ public final class WebDavBackupDialog {
                 Notify.show(R.string.webdav_backup_need_permission);
                 return;
             }
-            BackupPasswordDialog.request(context, false, password -> {
-                BackupProgressDialog progress = BackupProgressDialog.open(manager(), ResUtil.getString(R.string.webdav_backup_restore));
-                Task.execute(() -> runRestore(target, name, progress, password));
-            });
+            BackupProgressDialog progress = BackupProgressDialog.open(manager(), ResUtil.getString(R.string.webdav_backup_restore));
+            Task.execute(() -> downloadAndRestore(target, name, progress));
         });
     }
 
-    private void runRestore(NetDiskAccount target, String name, BackupProgressDialog progress, char[] password) {
+    private void downloadAndRestore(NetDiskAccount target, String name, BackupProgressDialog progress) {
         WebDavBackupClient client = null;
         File archive = null;
         try {
@@ -393,31 +393,21 @@ public final class WebDavBackupDialog {
             client = new WebDavBackupClient(target);
             client.connect();
             String dir = WebDavBackupStore.effectiveDir(target.getRoot());
-            archive = new File(Path.cache(), name);
+            archive = File.createTempFile("webhtv-webdav-restore-", ".zip", Path.cache());
             String remote = WebDavBackupStore.remotePath(dir, name);
             progress.update(ResUtil.getString(R.string.webdav_backup_stage_download), 0, 0, 0);
             client.download(remote, archive, (written, total) -> {
                 int percent = total > 0 ? (int) Math.min(99, written * 100 / total) : 0;
                 App.post(() -> progress.update(ResUtil.getString(R.string.webdav_backup_stage_download), percent, written, total));
             });
-            if (!AppBackup.isBackup(archive)) throw new IllegalStateException(ResUtil.getString(R.string.webdav_backup_invalid));
-            // 恢复前先在本地留一份当前状态：还原失败或用户后悔时可以再吃回来。
-            char[] backupPassword = password;
-            if (AppBackup.requiresNetDiskPassword(archive) && (backupPassword == null || backupPassword.length < 8)) {
-                throw new IllegalStateException("此备份包含加密的网盘账号，请输入创建备份时设置的独立备份密码");
+            if (!AppBackup.isBackupArchive(archive)) throw new IllegalStateException(ResUtil.getString(R.string.webdav_backup_invalid));
+            if (AppBackup.requiresNetDiskPassword(archive)) {
+                File downloaded = archive;
+                archive = null;
+                App.post(() -> requestOldRestorePassword(downloaded, progress));
+                return;
             }
-            // 新版凭据包用相同独立密码制作恢复前快照；旧版包可空密码恢复，不让快照额外阻断兼容恢复。
-            if (backupPassword != null && backupPassword.length >= 8) {
-                progress.update(ResUtil.getString(R.string.webdav_backup_stage_snapshot), 0, 0, 0);
-                AppBackup.create(new File(Path.tv(), AppBackup.fileName()), null, backupPassword.clone());
-            }
-            progress.update(ResUtil.getString(R.string.webdav_backup_stage_restore), 0, 0, 0);
-            AppBackup.restore(archive, progress::update, backupPassword == null ? null : backupPassword.clone());
-            App.post(() -> {
-                progress.finish();
-                Notify.show(R.string.webdav_backup_restore_done);
-                load();
-            });
+            restoreDownloaded(archive, progress, null);
         } catch (Throwable e) {
             SpiderDebug.log("webdav-backup", "restore failed error=%s", e.toString());
             String message = describe(e);
@@ -428,8 +418,80 @@ public final class WebDavBackupDialog {
         } finally {
             if (client != null) client.close();
             if (archive != null) Path.clear(archive);
-            if (password != null) java.util.Arrays.fill(password, '\0');
         }
+    }
+
+    private void requestOldRestorePassword(File archive, BackupProgressDialog progress) {
+        if (!canShowUi()) {
+            Path.clear(archive);
+            progress.finish();
+            return;
+        }
+        pendingRestoreArchive = archive;
+        restorePasswordDialog = OldBackupPasswordDialog.request(context,
+                fragment != null ? fragment.getViewLifecycleOwner() : activity, password -> {
+            pendingRestoreArchive = null;
+            Task.execute(() -> {
+                try {
+                    restoreDownloaded(archive, progress, password);
+                } finally {
+                    java.util.Arrays.fill(password, '\0');
+                    Path.clear(archive);
+                }
+            });
+        }, () -> {
+            if (pendingRestoreArchive == archive) pendingRestoreArchive = null;
+            Path.clear(archive);
+            progress.finish();
+        });
+    }
+
+    private void restoreDownloaded(File archive, BackupProgressDialog progress, char[] password) {
+        try {
+            progress.update(ResUtil.getString(R.string.webdav_backup_stage_restore), 0, 0, 0);
+            AppBackup.restore(archive, progress::update, password, () -> {
+                // Run only after the archive and any legacy password have passed validation.
+                progress.update(ResUtil.getString(R.string.webdav_backup_stage_snapshot), 0, 0, 0);
+                createRestoreSnapshot();
+            });
+            App.post(() -> {
+                progress.finish();
+                if (canShowUi()) {
+                    Notify.show(R.string.webdav_backup_restore_done);
+                    load();
+                }
+            });
+        } catch (Throwable e) {
+            SpiderDebug.log("webdav-backup", "restore failed error=%s", e.toString());
+            String message = describe(e);
+            App.post(() -> {
+                progress.finish();
+                Notify.show(message);
+            });
+        }
+    }
+
+    private void createRestoreSnapshot() throws java.io.IOException {
+        String fileName = AppBackup.fileName();
+        String stem = fileName.substring(0, fileName.length() - AppBackup.SUFFIX.length()) + "-restore";
+        File snapshot = new File(Path.tv(), stem + AppBackup.SUFFIX);
+        int suffix = 1;
+        while (snapshot.exists()) snapshot = new File(Path.tv(), stem + "-" + suffix++ + AppBackup.SUFFIX);
+        AppBackup.create(snapshot);
+    }
+
+    private boolean canShowUi() {
+        if (dialog == null || !dialog.isShowing()) return false;
+        if (activity != null && (activity.isFinishing() || activity.isDestroyed())) return false;
+        if (fragment != null && (!fragment.isAdded() || fragment.getView() == null)) return false;
+        return !manager().isStateSaved();
+    }
+
+    private void cancelPendingRestorePrompt() {
+        if (restorePasswordDialog != null) restorePasswordDialog.dismiss();
+        restorePasswordDialog = null;
+        if (pendingRestoreArchive != null) Path.clear(pendingRestoreArchive);
+        pendingRestoreArchive = null;
     }
 
     // ------------------------------------------------------------------ 删除

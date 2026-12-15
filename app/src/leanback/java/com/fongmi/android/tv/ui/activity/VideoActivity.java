@@ -903,12 +903,17 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         addActionButton(PlayerButtonSetting.PREV, mBinding.control.action.prev);
         addActionButton(PlayerButtonSetting.EPISODES, mBinding.control.action.episodes);
         addActionButton(PlayerButtonSetting.DOWNLOAD, mBinding.control.action.download);
+        addActionButton(PlayerButtonSetting.DISC_MENU, mBinding.control.action.discMenu);
+        addActionButton(PlayerButtonSetting.CAST, mBinding.control.action.cast);
+        addActionButton(PlayerButtonSetting.TIMER, mBinding.control.action.timer);
         addActionButton(PlayerButtonSetting.RESET, mBinding.control.action.reset);
         addActionButton(PlayerButtonSetting.CHANGE, mBinding.control.action.change2);
         addActionButton(PlayerButtonSetting.FULLSCREEN, mBinding.control.action.fullscreen);
         addActionButton(PlayerButtonSetting.PLAYER, mBinding.control.action.player);
         addActionButton(PlayerButtonSetting.DECODE, mBinding.control.action.decode);
         addActionButton(PlayerButtonSetting.PLAY_PARAMS, mBinding.control.action.playParams);
+        addActionButton(PlayerButtonSetting.PAN_DIAGNOSTIC, mBinding.control.action.panDiagnostic);
+        addActionButton(PlayerButtonSetting.IMMERSIVE_AUDIO, mBinding.control.action.immersiveAudio);
         addActionButton(PlayerButtonSetting.CODEC_CAPABILITY, mBinding.control.action.codecCapability);
         addActionButton(PlayerButtonSetting.SPEED, mBinding.control.action.speed);
         addActionButton(PlayerButtonSetting.SCALE, mBinding.control.action.scale);
@@ -929,7 +934,6 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         addActionButton(PlayerButtonSetting.REPEAT, mBinding.control.action.repeat);
         PlayerButtonSetting.applyOrder(mBinding.control.action.container, mActionButtons);
         setupCustomActionButtons();
-        placePanDiagnosticAction();
         updatePanDiagnosticAction();
         updateDiscMenuAction();
     }
@@ -943,7 +947,8 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             mDiscMenuPlayer = mpv;
             if (mpv != null) mpv.addDiscMenuStateListener(mDiscMenuStateListener);
         }
-        boolean available = mpv != null && mpv.isDiscMenuAvailable();
+        boolean available = mpv != null && mpv.isDiscMenuAvailable()
+                && PlayerButtonSetting.isVisible(PlayerButtonSetting.DISC_MENU);
         if (!available && mBinding.control.action.discMenu.hasFocus()) mBinding.control.action.playParams.requestFocus();
         mBinding.control.action.discMenu.setVisibility(available ? View.VISIBLE : View.GONE);
     }
@@ -1050,24 +1055,17 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
                 && OfflineDownloadUrl.isDownloadable(player().getUrl());
         mBinding.control.action.download.setVisibility(downloadAvailable ? View.VISIBLE : View.GONE);
         updateCustomButtonVisibility();
-        mBinding.control.action.cast.setVisibility(isFullscreen() ? View.GONE : View.VISIBLE);
+        mBinding.control.action.cast.setVisibility(!isFullscreen()
+                && PlayerButtonSetting.isVisible(PlayerButtonSetting.CAST) ? View.VISIBLE : View.GONE);
         updateImmersiveAudioAction();
         updatePanDiagnosticAction();
         updateDiscMenuAction();
     }
 
-    private void placePanDiagnosticAction() {
-        ViewGroup container = mBinding.control.action.container;
-        View diagnostic = mBinding.control.action.panDiagnostic;
-        View anchor = mBinding.control.action.playParams;
-        if (diagnostic.getParent() != container || anchor.getParent() != container) return;
-        container.removeView(diagnostic);
-        container.addView(diagnostic, Math.min(container.getChildCount(), container.indexOfChild(anchor) + 1));
-    }
-
     private void updatePanDiagnosticAction() {
         if (mBinding == null) return;
-        mBinding.control.action.panDiagnostic.setVisibility(isFullscreen() && canRunPanDiagnostic() ? View.VISIBLE : View.GONE);
+        mBinding.control.action.panDiagnostic.setVisibility(isFullscreen() && canRunPanDiagnostic()
+                && PlayerButtonSetting.isVisible(PlayerButtonSetting.PAN_DIAGNOSTIC) ? View.VISIBLE : View.GONE);
     }
 
     private boolean canRunPanDiagnostic() {
@@ -1083,7 +1081,8 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     private void updateImmersiveAudioAction() {
         if (mBinding == null) return;
         boolean audioContent = isAudioOnly() || isMusicLike();
-        mBinding.control.action.immersiveAudio.setVisibility(isFullscreen() && audioContent ? View.VISIBLE : View.GONE);
+        mBinding.control.action.immersiveAudio.setVisibility(isFullscreen() && audioContent
+                && PlayerButtonSetting.isVisible(PlayerButtonSetting.IMMERSIVE_AUDIO) ? View.VISIBLE : View.GONE);
         mBinding.control.action.immersiveAudio.setSelected(PlayerSetting.isImmersiveAudioMode());
     }
 
