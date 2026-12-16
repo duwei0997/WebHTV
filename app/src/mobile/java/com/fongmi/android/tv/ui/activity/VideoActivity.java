@@ -7025,6 +7025,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     @Override
     protected void onResume() {
         super.onResume();
+        refreshActionButtonsFromPreferences();
         restoreContextWall();
         if (mAudioStageVisible) restorePlaybackArtwork();
         if (mAudioStageVisible) applyAudioBackground();
@@ -7043,6 +7044,14 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         syncFullscreenForOrientation(newConfig.orientation);
         setupCustomActionButtons();
         if (isFullscreen()) Util.hideSystemUI(this);
+    }
+
+    private void refreshActionButtonsFromPreferences() {
+        if (mBinding == null || mActionButtons == null) return;
+        PlayerButtonSetting.applyOrder(mBinding.control.action.container, mActionButtons);
+        // Runtime capability checks require a bound playback service; the saved ordering
+        // and explicit hide preferences can be applied immediately regardless.
+        if (service() != null) applyActionButtonVisibility();
     }
 
     private void syncFullscreenForOrientation(int orientation) {
