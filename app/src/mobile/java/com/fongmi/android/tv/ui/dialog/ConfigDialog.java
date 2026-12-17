@@ -23,7 +23,9 @@ import com.fongmi.android.tv.api.config.WallConfig;
 import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.databinding.DialogConfigBinding;
+import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.impl.ConfigListener;
+import com.fongmi.android.tv.service.ManageService;
 import com.fongmi.android.tv.ui.custom.CustomTextListener;
 import com.fongmi.android.tv.utils.FileChooser;
 import com.fongmi.android.tv.utils.Notify;
@@ -31,12 +33,19 @@ import com.fongmi.android.tv.utils.ResUtil;
 import com.github.catvod.utils.Path;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
+import org.greenrobot.eventbus.EventBus;
+import org.greenrobot.eventbus.Subscribe;
+import org.greenrobot.eventbus.ThreadMode;
+
 public class ConfigDialog extends BaseAlertDialog {
 
     private DialogConfigBinding binding;
     private boolean append = true;
     private boolean edit;
+    private boolean urlDirty;
+    private boolean updatingUrl;
     private String ori;
+    private String manageUrl;
     private int type;
 
     public static ConfigDialog create() {
@@ -85,19 +94,31 @@ public class ConfigDialog extends BaseAlertDialog {
         binding.name.setText(edit ? config.getName() : "");
         binding.url.setText(ori = config.getUrl());
         binding.url.setSelection(TextUtils.isEmpty(ori) ? 0 : ori.length());
+        if (type == 0 || type == 1) {
+            ManageService.start(requireContext());
+            manageUrl = ManageService.getLanUrl();
+            binding.manageSection.setVisibility(View.VISIBLE);
+            binding.lanUrl.setText(manageUrl);
+        } else {
+            binding.manageSection.setVisibility(View.GONE);
+        }
     }
 
     @Override
     protected void initEvent() {
         binding.negative.setOnClickListener(v -> dismiss());
         binding.positive.setOnClickListener(v -> onPositive());
+        binding.copyManageUrl.setOnClickListener(v -> ManagePageDialog.copyLanUrl(requireActivity(), manageUrl));
+        binding.openManagePage.setOnClickListener(v -> ManagePageDialog.openLanPage(requireActivity(), manageUrl));
         binding.choose.setEndIconOnClickListener(this::onChoose);
         binding.url.addTextChangedListener(new CustomTextListener() {
             @Override
             public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (!updatingUrl) urlDirty = true;
                 detect(s.toString());
             }
         });
+        EventBus.getDefault().register(this);
         binding.url.setOnEditorActionListener((textView, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_DONE) onPositive();
             return true;
@@ -113,6 +134,30 @@ public class ConfigDialog extends BaseAlertDialog {
         super.onStart();
         configureWindow();
         binding.url.requestFocus();
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onConfigEvent(ConfigEvent event) {
+        if (binding == null || (type != 0 && type != 1)) return;
+        if (urlDirty || (type == 0 && event.type() != ConfigEvent.Type.COMMON && event.type() != ConfigEvent.Type.VOD)
+                || (type == 1 && event.type() != ConfigEvent.Type.COMMON && event.type() != ConfigEvent.Type.LIVE)) return;
+        refreshUrlFromCurrentConfig();
+    }
+
+    private void refreshUrlFromCurrentConfig() {
+        String url = getConfig().getUrl();
+        if (TextUtils.equals(binding.url.getText(), url)) return;
+        updatingUrl = true;
+        binding.url.setText(url);
+        binding.url.setSelection(TextUtils.isEmpty(url) ? 0 : url.length());
+        updatingUrl = false;
+    }
+
+    @Override
+    public void onDestroyView() {
+        if (EventBus.getDefault().isRegistered(this)) EventBus.getDefault().unregister(this);
+        binding = null;
+        super.onDestroyView();
     }
 
     private Config getConfig() {
@@ -199,6 +244,7 @@ public class ConfigDialog extends BaseAlertDialog {
     private void configureWindow() {
         if (getDialog() == null || getDialog().getWindow() == null) return;
         Window window = getDialog().getWindow();
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         WindowManager.LayoutParams params = window.getAttributes();
         boolean land = ResUtil.isLand(requireContext());
         int width = Math.min(Math.round(ResUtil.getScreenWidth(requireContext()) * (land ? 0.58f : 0.92f)), ResUtil.dp2px(560));

@@ -1,11 +1,10 @@
 package com.fongmi.android.tv.ui.dialog;
 
+import android.content.res.Configuration;
 import android.view.LayoutInflater;
 import android.view.View;
-import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 import androidx.fragment.app.FragmentActivity;
 import androidx.viewbinding.ViewBinding;
 
@@ -17,8 +16,9 @@ import com.fongmi.android.tv.ui.adapter.SyncDeviceAdapter;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
 import com.fongmi.android.tv.utils.NsdDeviceDiscovery;
 import com.fongmi.android.tv.utils.ScanTask;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
-public class PushPlayDialog extends BaseBottomSheetDialog implements SyncDeviceAdapter.OnClickListener, ScanTask.Listener, NsdDeviceDiscovery.Listener {
+public class PushPlayDialog extends BaseAlertDialog implements SyncDeviceAdapter.OnClickListener, ScanTask.Listener, NsdDeviceDiscovery.Listener {
 
     private static final String TAG = "push_play_discovery";
 
@@ -43,8 +43,29 @@ public class PushPlayDialog extends BaseBottomSheetDialog implements SyncDeviceA
     }
 
     @Override
-    protected ViewBinding getBinding(@NonNull LayoutInflater inflater, @Nullable ViewGroup container) {
-        return binding = DialogDeviceBinding.inflate(inflater, container, false);
+    protected ViewBinding getBinding() {
+        return binding = DialogDeviceBinding.inflate(LayoutInflater.from(requireActivity()));
+    }
+
+    @Override
+    protected MaterialAlertDialogBuilder getBuilder() {
+        return new MaterialAlertDialogBuilder(requireActivity(), R.style.ThemeOverlay_WebHTV_LightDialog).setView(getBinding().getRoot());
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        updateWindow();
+    }
+
+    @Override
+    public void onConfigurationChanged(@NonNull Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        updateWindow();
+    }
+
+    private void updateWindow() {
+        if (binding != null) DeviceSelectDialogWindow.configure(requireContext(), getDialog(), binding.recycler, adapter == null ? 0 : adapter.getItemCount());
     }
 
     @Override
@@ -78,6 +99,7 @@ public class PushPlayDialog extends BaseBottomSheetDialog implements SyncDeviceA
 
     @Override
     public void onServiceFound(String url) {
+        if (binding == null) return;
         scanTask.start(url);
     }
 
@@ -85,14 +107,20 @@ public class PushPlayDialog extends BaseBottomSheetDialog implements SyncDeviceA
     public void onFind(Device device) {
         if (binding == null || device == null || !device.isApp() || Device.get().equals(device)) return;
         adapter.sort(device, () -> {
-            if (binding != null) binding.recycler.setVisibility(View.VISIBLE);
+            if (binding == null) return;
+            binding.recycler.setVisibility(View.VISIBLE);
+            updateWindow();
         });
     }
 
     @Override
     public void onLost(Device device) {
         if (binding == null) return;
-        adapter.remove(device, () -> binding.recycler.setVisibility(adapter.getItemCount() == 0 ? View.GONE : View.VISIBLE));
+        adapter.remove(device, () -> {
+            if (binding == null) return;
+            binding.recycler.setVisibility(adapter.getItemCount() == 0 ? View.GONE : View.VISIBLE);
+            updateWindow();
+        });
     }
 
     @Override

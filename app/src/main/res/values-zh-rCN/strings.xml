@@ -1148,6 +1148,8 @@
     <string name="manage_page_dialog_message">管理页面已启动。\n\n局域网地址：\n%1$s\n\n本机地址：\n%2$s\n\n管理文件或设置时请保持页面打开。浏览器页面关闭一段时间后服务会自动停止，也可以手动停止。</string>
     <string name="manage_page_open_browser">打开浏览器</string>
     <string name="manage_page_copy_url">复制地址</string>
+    <string name="config_manage_lan_address">局域网管理地址</string>
+    <string name="config_manage_open">打开管理页</string>
     <string name="manage_page_stop">停止页面</string>
     <string name="manage_page_notification_title">管理页面运行中</string>
     <string name="manage_page_no_browser">未找到可打开网页的应用，请使用局域网地址访问</string>

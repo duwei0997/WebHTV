@@ -51,7 +51,7 @@ public final class ManagePageDialog {
 
         Dialog dialog = LightDialog.create(activity, null, binding.getRoot(), 0.68f, 0.92f, 640);
         binding.open.setOnClickListener(v -> open(activity, localUrl));
-        binding.copy.setOnClickListener(v -> copy(activity, lanUrl));
+        binding.copy.setOnClickListener(v -> copyLanUrl(activity, lanUrl));
         binding.stop.setOnClickListener(v -> {
             ManageService.stop(activity);
             dialog.dismiss();
@@ -61,6 +61,15 @@ public final class ManagePageDialog {
     }
 
     private static void open(FragmentActivity activity, String url) {
+        openLanPage(activity, url);
+    }
+
+    public static void openLanPage(FragmentActivity activity) {
+        ManageService.start(activity);
+        openLanPage(activity, ManageService.getLanUrl());
+    }
+
+    public static void openLanPage(FragmentActivity activity, String url) {
         if (ManageService.shouldOpenBackgroundPowerSettings(activity)) {
             showBatteryDialog(activity, () -> openBrowser(activity, url));
         } else {
@@ -101,7 +110,12 @@ public final class ManagePageDialog {
         }
     }
 
-    private static void copy(FragmentActivity activity, String url) {
+    public static void copyLanUrl(FragmentActivity activity) {
+        ManageService.start(activity);
+        copyLanUrl(activity, ManageService.getLanUrl());
+    }
+
+    public static void copyLanUrl(FragmentActivity activity, String url) {
         ClipboardManager manager = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
         if (manager == null) return;
         manager.setPrimaryClip(ClipData.newPlainText(activity.getString(R.string.setting_manage_page), url));
