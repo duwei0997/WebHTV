@@ -1447,6 +1447,20 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         onRefresh();
     }
 
+    @Override
+    public void onItemLongClick(Episode item) {
+        downloadEpisode(item);
+    }
+
+    private void downloadEpisode(Episode item) {
+        Flag flag = getFlag();
+        if (flag == null || item == null) {
+            Notify.show(R.string.offline_download_unavailable);
+            return;
+        }
+        OfflineDownloadDialog.enqueueEpisode(this, downloadTitle(item), getKey(), getEpisodePlayFlag(flag, item), item.getUrl());
+    }
+
     private void setQualityVisible(boolean visible) {
         mBinding.quality.setVisibility(visible ? View.VISIBLE : View.GONE);
         updateFocus();
@@ -2834,7 +2848,10 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
 
     /** 下载列表里的标题：剧名 + 集名，缺哪个用另一个。 */
     private String downloadTitle() {
-        Episode item = getEpisode();
+        return downloadTitle(getEpisode());
+    }
+
+    private String downloadTitle(Episode item) {
         String episode = item == null || TextUtils.isEmpty(item.getName()) ? "" : item.getName();
         String name = getName();
         if (TextUtils.isEmpty(name)) return episode;

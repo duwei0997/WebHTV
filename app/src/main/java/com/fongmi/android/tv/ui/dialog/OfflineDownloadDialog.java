@@ -2,6 +2,11 @@ package com.fongmi.android.tv.ui.dialog;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -14,12 +19,17 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.FragmentActivity;
+import androidx.lifecycle.DefaultLifecycleObserver;
+import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.LifecycleOwner;
 import androidx.media3.exoplayer.offline.Download;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.api.SiteApi;
+import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.download.OfflineDownloadCache;
 import com.fongmi.android.tv.download.OfflineDownloadKind;
 import com.fongmi.android.tv.download.OfflineDownloadManager;
@@ -28,10 +38,14 @@ import com.fongmi.android.tv.download.OfflineDownloadRecord;
 import com.fongmi.android.tv.download.OfflineDownloadStatus;
 import com.fongmi.android.tv.download.OfflineDownloadUrl;
 import com.fongmi.android.tv.service.OfflineDownloadService;
+import com.fongmi.android.tv.setting.DownloadSetting;
 import com.fongmi.android.tv.ui.activity.VideoActivity;
 import com.fongmi.android.tv.utils.Notify;
+import com.fongmi.android.tv.player.ParseJob;
+import com.fongmi.android.tv.impl.ParseCallback;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.ThemeColors;
+import com.fongmi.android.tv.utils.Task;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -40,6 +54,8 @@ import com.google.android.material.tabs.TabLayout;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 离线下载面板：分「下载中 / 已完成」两页看队列，每条带进度条、百分比、文件路径，
@@ -163,6 +179,10 @@ public final class OfflineDownloadDialog {
      */
     public static void enqueueCurrent(@Nullable FragmentActivity activity, @Nullable String title, @Nullable String url, @Nullable Map<String, String> headers) {
         if (activity == null) return;
+        if (DownloadSetting.isOneDmPlus()) {
+            launchOneDm(activity, title, url, headers);
+            return;
+        }
         if (TextUtils.isEmpty(url)) {
             Notify.show(R.string.offline_download_unavailable);
             return;
@@ -181,6 +201,163 @@ public final class OfflineDownloadDialog {
         OfflineDownloadRecord record = OfflineDownloadRecord.create(title, clean, headers, System.currentTimeMillis());
         if (manager.enqueue(record)) Notify.show(R.string.offline_download_added);
         else Notify.show(R.string.offline_download_exists);
+    }
+
+    /**
+     * 从详情页选集地址开始解析，解析完成后沿用当前播放页的下载入口。
+     * 这样长按不会把站点的二次解析地址误当成视频文件，也能把解析器返回的请求头一并交给下载器。
+     */
+    public static void enqueueEpisode(@Nullable FragmentActivity activity, @Nullable String title, @Nullable String key, @Nullable String flag, @Nullable String episodeUrl) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed() || TextUtils.isEmpty(episodeUrl)) {
+            Notify.show(R.string.offline_download_unavailable);
+            return;
+        }
+        Notify.show(R.string.offline_download_loading);
+        new EpisodeDownloadRequest(activity, title, key, flag, episodeUrl).start();
+    }
+
+    /**
+     * 选集解析是两段异步工作：站点请求和可能存在的 ParseJob。两段都可能跨过
+     * Activity 的销毁边界，不能让回调继续持有旧页面，也不能在页面已经销毁后启动 1DM+。
+     */
+    private static final class EpisodeDownloadRequest implements ParseCallback, DefaultLifecycleObserver {
+
+        private final FragmentActivity activity;
+        private final String title;
+        private final String key;
+        private final String flag;
+        private final String episodeUrl;
+        private final AtomicBoolean finished = new AtomicBoolean();
+        private volatile Future<?> resolveTask;
+        private volatile ParseJob parseJob;
+
+        private EpisodeDownloadRequest(FragmentActivity activity, String title, String key, String flag, String episodeUrl) {
+            this.activity = activity;
+            this.title = title;
+            this.key = key;
+            this.flag = flag;
+            this.episodeUrl = episodeUrl;
+        }
+
+        private void start() {
+            activity.getLifecycle().addObserver(this);
+            resolveTask = Task.submit(this::resolve);
+        }
+
+        private void resolve() {
+            try {
+                if (!alive()) return;
+                Result result = SiteApi.playerContent(key, flag, episodeUrl);
+                if (!alive()) return;
+                if (result == null || result.hasMsg() || TextUtils.isEmpty(result.getRealUrl())) {
+                    fail();
+                    return;
+                }
+                if (result.needParse() || result.shouldUseParse()) {
+                    parseJob = ParseJob.create(this).start(result, result.shouldUseParse());
+                    if (!alive()) parseJob.stop();
+                } else {
+                    post(() -> enqueueCurrent(activity, title, result.getRealUrl(), result.getHeader()));
+                }
+            } catch (Throwable ignored) {
+                fail();
+            }
+        }
+
+        @Override
+        public void onParseSuccess(Map<String, String> headers, String url, String from) {
+            post(() -> enqueueCurrent(activity, title, url, headers));
+        }
+
+        @Override
+        public void onParseError() {
+            fail();
+        }
+
+        private void fail() {
+            post(() -> Notify.show(R.string.offline_download_unavailable));
+        }
+
+        private void post(Runnable action) {
+            if (!alive() || finished.get()) return;
+            App.post(() -> {
+                if (!alive() || !finished.compareAndSet(false, true)) return;
+                cleanup();
+                action.run();
+            });
+        }
+
+        private boolean alive() {
+            return !finished.get()
+                    && !activity.isFinishing()
+                    && !activity.isDestroyed()
+                    && activity.getLifecycle().getCurrentState() != Lifecycle.State.DESTROYED;
+        }
+
+        private void cleanup() {
+            activity.getLifecycle().removeObserver(this);
+            ParseJob job = parseJob;
+            if (job != null) job.stop();
+            Future<?> task = resolveTask;
+            if (task != null && !task.isDone()) task.cancel(true);
+        }
+
+        @Override
+        public void onDestroy(@NonNull LifecycleOwner owner) {
+            if (finished.compareAndSet(false, true)) cleanup();
+        }
+    }
+
+    /**
+     * 用 1DM+ 接管当前下载。1DM+ 的公开接口支持显式 Downloader 组件、请求头、
+     * Cookie、Referer、User-Agent、文件名和 force_editor 选项；失败时只提示用户，
+     * 不偷偷改回应用内下载器，避免用户以为任务已经交给 1DM+。
+     */
+    private static void launchOneDm(@NonNull FragmentActivity activity, @Nullable String title, @Nullable String url, @Nullable Map<String, String> headers) {
+        if (TextUtils.isEmpty(url) || !OfflineDownloadUrl.isDownloadable(url.trim())) {
+            Notify.show(R.string.offline_download_unavailable);
+            return;
+        }
+        String clean = url.trim();
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setComponent(new ComponentName("idm.internet.download.manager.plus", "idm.internet.download.manager.Downloader"));
+        intent.setData(Uri.parse(clean));
+        intent.putExtra("extra_filename", TextUtils.isEmpty(title) ? clean : title);
+        intent.putExtra("force_editor", DownloadSetting.isForceEditor());
+        Bundle bundle = new Bundle();
+        if (headers != null) {
+            for (Map.Entry<String, String> entry : headers.entrySet()) {
+                if (entry.getKey() == null || entry.getValue() == null) continue;
+                if (!TextUtils.isEmpty(entry.getKey()) && !TextUtils.isEmpty(entry.getValue())) {
+                    String key = "ua".equalsIgnoreCase(entry.getKey()) ? "User-Agent" : entry.getKey();
+                    bundle.putString(key, entry.getValue());
+                }
+            }
+        }
+        intent.putExtra("headers", bundle);
+        intent.putExtra("extra_headers", bundle);
+        intent.putExtra("android.media.intent.extra.HTTP_HEADERS", bundle);
+        putHeaderExtra(intent, headers, "Cookie", "extra_cookies");
+        putHeaderExtra(intent, headers, "Referer", "extra_referer");
+        putHeaderExtra(intent, headers, "User-Agent", "extra_useragent");
+        try {
+            activity.startActivity(intent);
+        } catch (ActivityNotFoundException e) {
+            Notify.show(R.string.download_manager_1dm_missing);
+        } catch (Throwable e) {
+            Notify.show(R.string.download_manager_1dm_failed);
+        }
+    }
+
+    private static void putHeaderExtra(Intent intent, @Nullable Map<String, String> headers, String wanted, String extra) {
+        if (headers == null) return;
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            boolean alias = "User-Agent".equals(wanted) && entry.getKey() != null && "ua".equalsIgnoreCase(entry.getKey());
+            if (entry.getKey() != null && (wanted.equalsIgnoreCase(entry.getKey()) || alias) && !TextUtils.isEmpty(entry.getValue())) {
+                intent.putExtra(extra, entry.getValue());
+                return;
+            }
+        }
     }
 
     /**

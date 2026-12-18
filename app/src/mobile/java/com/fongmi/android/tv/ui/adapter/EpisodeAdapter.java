@@ -37,6 +37,9 @@ public class EpisodeAdapter extends RecyclerView.Adapter<BaseEpisodeHolder> {
     public interface OnClickListener {
 
         void onItemClick(Episode item);
+
+        default void onItemLongClick(Episode item) {
+        }
     }
 
     public void addAll(List<Episode> items) {

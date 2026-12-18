@@ -1616,6 +1616,20 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     @Override
+    public void onItemLongClick(Episode item) {
+        downloadEpisode(item);
+    }
+
+    private void downloadEpisode(Episode item) {
+        Flag flag = getFlag();
+        if (flag == null || item == null) {
+            Notify.show(R.string.offline_download_unavailable);
+            return;
+        }
+        OfflineDownloadDialog.enqueueEpisode(this, downloadTitle(item), getKey(), getEpisodePlayFlag(flag, item), item.getUrl());
+    }
+
+    @Override
     public void onItemClick(EpisodeGroupAdapter.Group item) {
         mEpisodeGroupAdapter.setSelected(item);
         scrollEpisodeToPosition(item.start);
@@ -4058,7 +4072,10 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
      * 看起来一模一样。两个都拿不到时返回空串，面板会退回显示地址。
      */
     private String downloadTitle() {
-        Episode item = getEpisode();
+        return downloadTitle(getEpisode());
+    }
+
+    private String downloadTitle(Episode item) {
         String episode = item == null || TextUtils.isEmpty(item.getName()) ? "" : item.getName();
         String name = getName();
         if (TextUtils.isEmpty(name)) return episode;

@@ -50,6 +50,7 @@
         <package android:name="com.oneplus.security" />
         <package android:name="com.meizu.safe" />
         <package android:name="com.android.settings" />
+        <package android:name="idm.internet.download.manager.plus" />
     </queries>
 
     <application

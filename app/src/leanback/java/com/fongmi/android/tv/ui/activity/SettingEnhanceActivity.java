@@ -26,6 +26,7 @@ import com.fongmi.android.tv.ui.custom.SettingsSearchBar;
 import com.fongmi.android.tv.ui.dialog.CspWarmupDialog;
 import com.fongmi.android.tv.ui.dialog.CustomCspDialog;
 import com.fongmi.android.tv.ui.dialog.DebugLogDialog;
+import com.fongmi.android.tv.ui.dialog.DownloadSettingDialog;
 import com.fongmi.android.tv.ui.dialog.GitCloudDialog;
 import com.fongmi.android.tv.ui.dialog.LoginStateLearnDialog;
 import com.fongmi.android.tv.ui.dialog.ManagePageDialog;
@@ -95,6 +96,7 @@ public class SettingEnhanceActivity extends BaseActivity {
         mBinding.gitCloud.setOnClickListener(view -> GitCloudDialog.show(this, this::setText));
         mBinding.netDisk.setOnClickListener(view -> DriveActivity.start(this));
         mBinding.webdavBackup.setOnClickListener(view -> WebDavBackupDialog.show(this, this::setText));
+        mBinding.downloadSetting.setOnClickListener(view -> DownloadSettingDialog.show(this, this::setText));
         mBinding.offlineDownload.setOnClickListener(view -> OfflineDownloadDialog.show(this));
         mBinding.webDavServer.setOnClickListener(view -> WebDavServerDialog.show(this, this::setText));
         mBinding.shellProxy.setOnClickListener(view -> ShellProxyDialog.show(this, this::setText));
@@ -117,6 +119,7 @@ public class SettingEnhanceActivity extends BaseActivity {
                 mBinding.gitCloud,
                 mBinding.netDisk,
                 mBinding.webdavBackup,
+                mBinding.downloadSetting,
                 mBinding.offlineDownload,
                 mBinding.remoteTrust,
                 mBinding.oneKeySync,
@@ -155,6 +158,7 @@ public class SettingEnhanceActivity extends BaseActivity {
         safeSet("gitCloud", mBinding.gitCloudText, () -> getString(R.string.git_cloud_account_count, GitCloudAccountStore.list().size()));
         safeSet("netDisk", mBinding.netDiskText, () -> getString(R.string.net_disk_account_count, NetDiskCredentialStore.get().size()));
         safeSet("webdavBackup", mBinding.webdavBackupText, () -> getString(R.string.webdav_backup_summary, WebDavBackupDialog.storageCount()));
+        safeSet("downloadSetting", mBinding.downloadSettingText, () -> DownloadSettingDialog.summary(this));
         safeSet("offlineDownload", mBinding.offlineDownloadText, () -> getString(R.string.offline_download_summary, OfflineDownloadDialog.count()));
         safeSet("webDavServer", mBinding.webDavServerText, this::getWebDavText);
         setShellProxyText();

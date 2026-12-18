@@ -149,24 +149,43 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.ViewHold
 
     @Override
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
+        holder.longPressHandled = false;
         Episode item = mItems.get(position);
         holder.binding.text.getLayoutParams().width = getWidth();
         holder.binding.text.setNextFocusUpId(position < column && nextFocusUp != 0 ? nextFocusUp : View.NO_ID);
         holder.binding.text.setNextFocusDownId(position >= getItemCount() - column && nextFocusDown != 0 ? nextFocusDown : View.NO_ID);
         holder.binding.text.setSelected(item.isSelected());
         holder.binding.text.setText(item.getDisplayName());
-        holder.binding.text.setOnKeyListener(keyListener);
+        holder.binding.text.setOnKeyListener((view, keyCode, event) -> {
+            if (keyListener != null && keyListener.onKey(view, keyCode, event)) return true;
+            boolean ok = keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || keyCode == android.view.KeyEvent.KEYCODE_ENTER;
+            if (!ok) return false;
+            if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() > 0 && !holder.longPressHandled) {
+                holder.longPressHandled = true;
+                mListener.onItemLongClick(item);
+                return true;
+            }
+            if (event.getAction() == android.view.KeyEvent.ACTION_UP && holder.longPressHandled) {
+                holder.longPressHandled = false;
+                return true;
+            }
+            return false;
+        });
         holder.binding.getRoot().setOnClickListener(v -> mListener.onItemClick(item));
     }
 
     public interface OnClickListener {
 
         void onItemClick(Episode item);
+
+        default void onItemLongClick(Episode item) {
+        }
     }
 
     public static class ViewHolder extends RecyclerView.ViewHolder {
 
         private final AdapterEpisodeBinding binding;
+        private boolean longPressHandled;
 
         ViewHolder(@NonNull AdapterEpisodeBinding binding) {
             super(binding.getRoot());
