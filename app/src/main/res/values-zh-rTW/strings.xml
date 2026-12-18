@@ -1600,6 +1600,7 @@
     <string name="subtitle_search_downloading">正在下載字幕…</string>
     <string name="subtitle_search_applied">已套用字幕</string>
     <string name="subtitle_search_download_failed">字幕下載失敗</string>
+    <string name="setting_download_adblock">下載去廣告</string>
     <string name="setting_download_manager">下載器選擇</string>
     <string name="download_manager_app">APP 內建下載器</string>
     <string name="download_manager_1dm">1DM+</string>

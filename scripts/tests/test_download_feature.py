@@ -35,7 +35,7 @@ def check_xml_contracts():
     ):
         root = ET.parse(ROOT / relative).getroot()
         ids = [android_id(node) for node in root.iter()]
-        require(ids.index("downloadSetting") < ids.index("offlineDownload"), f"downloadSetting order: {relative}")
+        require(ids.index("downloadAdblock") < ids.index("downloadSetting") < ids.index("offlineDownload"), f"download setting order: {relative}")
 
     string_files = (
         "app/src/main/res/values/strings.xml",
@@ -43,6 +43,7 @@ def check_xml_contracts():
         "app/src/main/res/values-zh-rTW/strings.xml",
     )
     required = {
+        "setting_download_adblock",
         "setting_download_manager",
         "download_manager_app",
         "download_manager_1dm",
@@ -80,6 +81,10 @@ def check_lifecycle_and_intent_contracts():
         'intent.putExtra("force_editor", DownloadSetting.isForceEditor())',
         '"ua".equalsIgnoreCase(entry.getKey()) ? "User-Agent" : entry.getKey()',
         '"User-Agent".equals(wanted) && entry.getKey() != null && "ua".equalsIgnoreCase(entry.getKey())',
+        "HlsDownloadProxy.get().prepare(clean, headers",
+        "HlsDownloadProxy.get().release(proxyUrl)",
+        "isHlsUrl(clean)",
+        "DownloadSetting.isAdblock()",
     )
     for fragment in required_fragments:
         require(fragment in dialog, f"missing contract: {fragment}")
@@ -88,6 +93,20 @@ def check_lifecycle_and_intent_contracts():
     require("public static final int APP = 0;" in setting, "APP downloader constant")
     require("public static final int ONE_DM_PLUS = 1;" in setting, "1DM+ downloader constant")
     require("Prefers.getInt(KEY_DOWNLOADER, APP)" in setting, "built-in downloader default")
+    require('Prefers.getBoolean(KEY_ADBLOCK, true)' in setting, "download adblock default")
+    require('KEY_ADBLOCK = "download_adblock"' in setting, "download adblock key")
+
+    proxy = source("app/src/main/java/androidx/media3/mpvplayer/HlsDownloadProxy.java")
+    for fragment in (
+        "HlsAdsParser.process(text)",
+        "newToken()",
+        "IDLE_TIMEOUT_MS",
+        "MAX_SESSION_MS",
+        "sanitize(headers)",
+        "HlsPlaylistRewriter.rewrite",
+        "EXT-X-ENDLIST",
+    ):
+        require(fragment in proxy, f"missing HLS proxy contract: {fragment}")
 
     leanback_adapter = source("app/src/leanback/java/com/fongmi/android/tv/ui/adapter/EpisodeAdapter.java")
     require("event.getRepeatCount() > 0" in leanback_adapter, "TV long-press repeat handling")

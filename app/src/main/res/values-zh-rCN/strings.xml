@@ -1616,6 +1616,7 @@
     <string name="subtitle_search_downloading">正在下载字幕…</string>
     <string name="subtitle_search_applied">已应用字幕</string>
     <string name="subtitle_search_download_failed">字幕下载失败</string>
+    <string name="setting_download_adblock">下载去广告</string>
     <string name="setting_download_manager">下载器选择</string>
     <string name="download_manager_app">APP 自带下载器</string>
     <string name="download_manager_1dm">1DM+</string>

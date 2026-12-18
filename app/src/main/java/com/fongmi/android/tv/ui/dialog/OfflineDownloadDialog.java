@@ -23,6 +23,7 @@ import androidx.lifecycle.DefaultLifecycleObserver;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleOwner;
 import androidx.media3.exoplayer.offline.Download;
+import androidx.media3.mpvplayer.HlsDownloadProxy;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -319,6 +320,44 @@ public final class OfflineDownloadDialog {
             return;
         }
         String clean = url.trim();
+        if (DownloadSetting.isAdblock() && isHlsUrl(clean)) {
+            HlsDownloadProxy.get().prepare(clean, headers, new HlsDownloadProxy.Callback() {
+                @Override
+                public void onReady(String proxyUrl) {
+                    App.post(() -> {
+                        if (!isAlive(activity)) {
+                            HlsDownloadProxy.get().release(proxyUrl);
+                            return;
+                        }
+                        launchOneDmDirect(activity, TextUtils.isEmpty(title) ? clean : title, proxyUrl, headers);
+                    });
+                }
+
+                @Override
+                public void onFallback() {
+                    App.post(() -> {
+                        if (isAlive(activity)) launchOneDmDirect(activity, title, clean, headers);
+                    });
+                }
+            });
+            return;
+        }
+        launchOneDmDirect(activity, title, clean, headers);
+    }
+
+    private static boolean isHlsUrl(String url) {
+        String lower = url.toLowerCase(java.util.Locale.ROOT);
+        int query = lower.indexOf('?');
+        String path = query < 0 ? lower : lower.substring(0, query);
+        return path.endsWith(".m3u8") || path.endsWith(".m3u") || lower.contains(".m3u8?");
+    }
+
+    private static boolean isAlive(FragmentActivity activity) {
+        return !activity.isFinishing() && !activity.isDestroyed()
+                && activity.getLifecycle().getCurrentState() != Lifecycle.State.DESTROYED;
+    }
+
+    private static void launchOneDmDirect(@NonNull FragmentActivity activity, @Nullable String title, @NonNull String clean, @Nullable Map<String, String> headers) {
         Intent intent = new Intent(Intent.ACTION_VIEW);
         intent.setComponent(new ComponentName("idm.internet.download.manager.plus", "idm.internet.download.manager.Downloader"));
         intent.setData(Uri.parse(clean));
@@ -343,8 +382,10 @@ public final class OfflineDownloadDialog {
         try {
             activity.startActivity(intent);
         } catch (ActivityNotFoundException e) {
+            HlsDownloadProxy.get().release(clean);
             Notify.show(R.string.download_manager_1dm_missing);
         } catch (Throwable e) {
+            HlsDownloadProxy.get().release(clean);
             Notify.show(R.string.download_manager_1dm_failed);
         }
     }

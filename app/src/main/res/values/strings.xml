@@ -1624,6 +1624,7 @@
     <string name="subtitle_search_downloading">Downloading subtitle…</string>
     <string name="subtitle_search_applied">Subtitle applied</string>
     <string name="subtitle_search_download_failed">Subtitle could not be downloaded</string>
+    <string name="setting_download_adblock">Remove ads for 1DM+ downloads</string>
     <string name="setting_download_manager">Download manager</string>
     <string name="download_manager_app">Built-in downloader</string>
     <string name="download_manager_1dm">1DM+</string>

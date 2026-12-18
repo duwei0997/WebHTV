@@ -20,6 +20,7 @@ import com.fongmi.android.tv.remote.RemoteStore;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.databinding.FragmentSettingEnhanceBinding;
 import com.fongmi.android.tv.setting.CustomCspSetting;
+import com.fongmi.android.tv.setting.DownloadSetting;
 import com.fongmi.android.tv.setting.ProxySetting;
 import com.fongmi.android.tv.setting.SiteHealthStore;
 import com.fongmi.android.tv.service.DLNARendererService;
@@ -111,6 +112,10 @@ public class SettingEnhanceFragment extends BaseFragment {
         mBinding.gitCloud.setOnClickListener(view -> GitCloudDialog.show(this, this::setText));
         mBinding.netDisk.setOnClickListener(view -> DriveActivity.start(requireContext()));
         mBinding.webdavBackup.setOnClickListener(view -> WebDavBackupDialog.show(this, this::setText));
+        mBinding.downloadAdblock.setOnClickListener(view -> {
+            DownloadSetting.putAdblock(!DownloadSetting.isAdblock());
+            setText();
+        });
         mBinding.downloadSetting.setOnClickListener(view -> DownloadSettingDialog.show(this, this::setText));
         mBinding.offlineDownload.setOnClickListener(view -> OfflineDownloadDialog.show(requireActivity()));
         mBinding.shellProxy.setOnClickListener(view -> ShellProxyDialog.show(this, this::setText));
@@ -133,6 +138,7 @@ public class SettingEnhanceFragment extends BaseFragment {
                 mBinding.gitCloud,
                 mBinding.netDisk,
                 mBinding.webdavBackup,
+                mBinding.downloadAdblock,
                 mBinding.downloadSetting,
                 mBinding.offlineDownload,
                 mBinding.remoteTrust,
@@ -175,6 +181,7 @@ public class SettingEnhanceFragment extends BaseFragment {
         safeSet("gitCloud", mBinding.gitCloudText, () -> getString(R.string.git_cloud_account_count, GitCloudAccountStore.list().size()));
         safeSet("netDisk", mBinding.netDiskText, () -> getString(R.string.net_disk_account_count, NetDiskCredentialStore.get().size()));
         safeSet("webdavBackup", mBinding.webdavBackupText, () -> getString(R.string.webdav_backup_summary, WebDavBackupDialog.storageCount()));
+        safeSet("downloadAdblock", mBinding.downloadAdblockText, () -> getSwitch(DownloadSetting.isAdblock()));
         safeSet("downloadSetting", mBinding.downloadSettingText, () -> DownloadSettingDialog.summary(requireContext()));
         safeSet("offlineDownload", mBinding.offlineDownloadText, () -> getString(R.string.offline_download_summary, OfflineDownloadDialog.count()));
         setShellProxyText();

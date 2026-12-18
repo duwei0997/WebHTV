@@ -9,6 +9,7 @@ public final class DownloadSetting {
     public static final int ONE_DM_PLUS = 1;
     private static final String KEY_DOWNLOADER = "download_downloader";
     private static final String KEY_FORCE_EDITOR = "download_1dm_force_editor";
+    private static final String KEY_ADBLOCK = "download_adblock";
 
     private DownloadSetting() {
     }
@@ -32,5 +33,14 @@ public final class DownloadSetting {
 
     public static void putForceEditor(boolean value) {
         Prefers.put(KEY_FORCE_EDITOR, value);
+    }
+
+    /** 仅控制 1DM+ 的 VOD HLS 下载是否先经过广告过滤代理；默认开启。 */
+    public static boolean isAdblock() {
+        return Prefers.getBoolean(KEY_ADBLOCK, true);
+    }
+
+    public static void putAdblock(boolean value) {
+        Prefers.put(KEY_ADBLOCK, value);
     }
 }
