@@ -83,6 +83,11 @@ public class CustomCspSetting {
         if (element.isJsonArray()) return new Registry().items(itemsFrom(element.getAsJsonArray())).normalize();
         if (!element.isJsonObject()) throw new IllegalArgumentException("Invalid custom CSP JSON");
         JsonObject object = element.getAsJsonObject();
+        // The management page uses one in-memory item shape for all kinds and
+        // older versions serialized inactive JsonObject fields as JSON null.
+        // Gson cannot bind null to a JsonObject field, so treat those fields as
+        // absent before deserializing the registry.
+        stripNullItemObjects(object);
         if (object.has("items")) {
             Registry registry = App.gson().fromJson(object, Registry.class);
             if (registry != null && object.has("home") && !object.has("homeKey")) registry.setHomeKey(object.get("home").getAsString());
@@ -111,6 +116,21 @@ public class CustomCspSetting {
     private static boolean looksLikeRootFields(String value) {
         if (TextUtils.isEmpty(value) || value.startsWith("{") || value.startsWith("[")) return false;
         return value.startsWith("\"") && value.contains("\":");
+    }
+
+    private static void stripNullItemObjects(JsonObject registry) {
+        if (registry == null || !registry.has("items") || !registry.get("items").isJsonArray()) return;
+        for (JsonElement element : registry.getAsJsonArray("items")) {
+            if (!element.isJsonObject()) continue;
+            JsonObject item = element.getAsJsonObject();
+            removeJsonNull(item, "site");
+            removeJsonNull(item, "live");
+            removeJsonNull(item, "other");
+        }
+    }
+
+    private static void removeJsonNull(JsonObject object, String key) {
+        if (object.has(key) && object.get(key).isJsonNull()) object.remove(key);
     }
 
     private static String stripTrailingCommas(String text) {
@@ -197,15 +217,19 @@ public class CustomCspSetting {
     }
 
     private static Item itemFrom(JsonObject object, boolean live) {
-        Item item = App.gson().fromJson(object, Item.class);
+        JsonObject clean = object.deepCopy();
+        removeJsonNull(clean, "site");
+        removeJsonNull(clean, "live");
+        removeJsonNull(clean, "other");
+        Item item = App.gson().fromJson(clean, Item.class);
         if (live) {
             item.setKind(KIND_LIVE);
-            if (!object.has("live")) item.setLive(object.deepCopy());
-        } else if (isOtherObject(object) || (!object.has("site") && !object.has("key") && hasRootOtherField(object))) {
+            if (!clean.has("live")) item.setLive(clean.deepCopy());
+        } else if (isOtherObject(clean) || (!clean.has("site") && !clean.has("key") && hasRootOtherField(clean))) {
             item.setKind(KIND_OTHER);
-            if (!object.has("other") || !object.get("other").isJsonObject()) item.setOther(otherObjectFromItem(object));
-        } else if (!isOtherObject(object) && !object.has("site")) {
-            item.setSite(object.deepCopy());
+            if (!clean.has("other") || !clean.get("other").isJsonObject()) item.setOther(otherObjectFromItem(clean));
+        } else if (!isOtherObject(clean) && !clean.has("site")) {
+            item.setSite(clean.deepCopy());
         }
         return item.normalize();
     }

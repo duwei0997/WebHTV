@@ -1362,8 +1362,8 @@ function normalizeCspItem(item, index = 0) {
     item.id = item.id || (item.kind + '_' + Date.now() + '_' + index);
     if (item.kind === 'other') return normalizeOtherItem(item, index);
     if (item.kind === 'live') return normalizeLiveItem(item, index);
-    item.other = null;
-    item.live = null;
+    delete item.other;
+    delete item.live;
     item.site = item.site && typeof item.site === 'object' ? item.site : rawObjectFromItem(item, ['webHome']);
     item.webHome = item.kind === 'webHome';
     item.key = item.key || siteValue(item, 'key', '__custom_csp_' + item.id);
@@ -1398,8 +1398,9 @@ function normalizeCspItem(item, index = 0) {
 function normalizeOtherItem(item, index = 0) {
     item.kind = 'other';
     item.webHome = false;
-    item.site = {};
-    item.live = null;
+    delete item.site;
+    delete item.live;
+    delete item.extensions;
     item.other = item.other && typeof item.other === 'object' ? item.other : rawObjectFromItem(item, ['webHome', 'key', 'homePage', 'playUrl', 'hide', 'searchable', 'changeable', 'quickSearch', 'indexs', 'categories', 'style']);
     const keys = Object.keys(item.other || {});
     item.otherField = item.otherField || (keys.length ? keys[0] : '') || (CSP_ROOT_OTHER_FIELDS.includes(item.name) ? item.name : 'parses');
@@ -1412,7 +1413,9 @@ function normalizeOtherItem(item, index = 0) {
 function normalizeLiveItem(item, index = 0) {
     item.kind = 'live';
     item.webHome = false;
-    item.site = {};
+    delete item.site;
+    delete item.other;
+    delete item.extensions;
     item.live = item.live && typeof item.live === 'object' ? item.live : rawObjectFromItem(item, ['webHome', 'key', 'homePage', 'playUrl', 'hide', 'searchable', 'changeable', 'quickSearch', 'indexs', 'categories', 'style']);
     item.name = item.name || liveValue(item, 'name', '直播 ' + (index + 1));
     item.type = liveValue(item, 'type', 0);
@@ -1480,9 +1483,11 @@ function syncCspSite(item) {
         site.header = item.header || {};
         site.style = item.style || {};
     }
-    item.live = null;
     ['url', 'logo', 'epg', 'ua', 'origin', 'referer', 'timeZone', 'keep', 'playerType', 'boot', 'pass', 'catchup', 'core', 'groups', 'liveText', 'catchupText', 'coreText', 'groupsText'].forEach(key => delete item[key]);
     item.site = site;
+    delete item.live;
+    delete item.other;
+    if (!item.webHome) delete item.extensions;
     item.siteText = JSON.stringify(site || {}, null, 2);
 }
 function syncCspLive(item) {
@@ -1511,8 +1516,9 @@ function syncCspLive(item) {
     assignOptionalJson(live, 'catchup', item.catchup);
     assignOptionalJson(live, 'core', item.core);
     assignOptionalJson(live, 'groups', Array.isArray(item.groups) ? item.groups : []);
-    item.site = {};
-    item.other = null;
+    delete item.site;
+    delete item.other;
+    delete item.extensions;
     item.live = live;
     item.headerText = jsonText(live.header, {});
     item.catchupText = jsonText(live.catchup, {});
@@ -1523,8 +1529,9 @@ function syncCspLive(item) {
 function syncCspOther(item) {
     item.kind = 'other';
     item.webHome = false;
-    item.site = {};
-    item.live = null;
+    delete item.site;
+    delete item.live;
+    delete item.extensions;
     item.otherField = item.otherField || firstOtherKey(item.other) || 'parses';
     item.otherValue = normalizeOtherValue(item.otherField, item.otherValue !== undefined ? item.otherValue : (item.other && item.other[item.otherField] !== undefined ? item.other[item.otherField] : defaultOtherValue(item.otherField)));
     item.name = item.otherField;
@@ -1549,7 +1556,36 @@ function stripCspMeta(registry) {
     delete copy.active;
     delete copy.enabledCount;
     delete copy.itemsCount;
-    (copy.items || []).forEach(item => { delete item.headerText; delete item.styleText; delete item.siteText; delete item.liveText; delete item.otherField; delete item.otherValue; delete item.otherText; delete item.catchupText; delete item.coreText; delete item.groupsText; delete item.extensionsText; delete item.extensionsExpanded; delete item.extensionsInvalid; });
+    (copy.items || []).forEach(item => {
+        delete item.headerText;
+        delete item.styleText;
+        delete item.siteText;
+        delete item.liveText;
+        delete item.otherField;
+        delete item.otherValue;
+        delete item.otherText;
+        delete item.catchupText;
+        delete item.coreText;
+        delete item.groupsText;
+        delete item.extensionsText;
+        delete item.extensionsExpanded;
+        delete item.extensionsInvalid;
+        // These fields are mutually exclusive. Never send JSON null for a
+        // field that Gson models as JsonObject; omit it instead.
+        if (item.kind === 'live') {
+            delete item.site;
+            delete item.other;
+            delete item.extensions;
+        } else if (item.kind === 'other') {
+            delete item.site;
+            delete item.live;
+            delete item.extensions;
+        } else {
+            delete item.live;
+            delete item.other;
+            if (item.kind !== 'webHome') delete item.extensions;
+        }
+    });
     return copy;
 }
 function renderCspManage() {
@@ -2373,6 +2409,12 @@ function ensureActionTarget() {
     loadDevices();
 }
 
+function syncManageViewport() {
+    const visual = window.visualViewport;
+    const height = visual && visual.height > 0 ? visual.height : window.innerHeight;
+    if (height > 0) document.documentElement.style.setProperty('--manage-viewport-height', `${Math.round(height)}px`);
+}
+
 function openDialog(id) { $('#' + id).show(); history.pushState({ dialog: id }, ''); }
 function closeDialog(id) { dialogClosing = true; $('#' + id).hide(); history.back(); }
 function warnToast(msg) { $('#warnToastContent').text(msg); $('#warnToast').show(); if (warnToastTimer) clearTimeout(warnToastTimer); warnToastTimer = setTimeout(() => { $('#warnToast').hide(); warnToastTimer = null; }, 1500); }
@@ -2384,7 +2426,12 @@ window.addEventListener('popstate', function () {
     if (currentView === 'files') listFile(currentParent);
 });
 
+window.addEventListener('resize', syncManageViewport, { passive: true });
+window.addEventListener('orientationchange', syncManageViewport, { passive: true });
+if (window.visualViewport) window.visualViewport.addEventListener('resize', syncManageViewport, { passive: true });
+
 $(function () {
+    syncManageViewport();
     startHeartbeat();
     setManageMode('local');
     updateSyncPathsVisible();
