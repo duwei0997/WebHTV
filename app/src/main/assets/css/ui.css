@@ -62,7 +62,8 @@ html, body {
 }
 
 body.manage-page {
-    --manage-viewport-height: 100dvh;
+    /* Inherit the visualViewport height written on documentElement. */
+    overflow: hidden;
     --md-primary: #1A62D0;
     --md-on-primary: #FFFFFF;
     --md-secondary-container: #D9E7FF;
@@ -1443,6 +1444,8 @@ body.manage-page.local-mode .remote-only {
     width: 100%;
     height: var(--manage-viewport-height, 100dvh);
     min-height: 0;
+    min-width: 0;
+    overflow: hidden;
     max-width: 1280px;
     background: var(--md-surface);
 }
@@ -1510,6 +1513,7 @@ body.manage-page {
 
 .manage-page .manage-body {
     min-height: 0;
+    min-width: 0;
     padding: 18px 22px max(22px, env(safe-area-inset-bottom, 0px));
 }
 
@@ -2484,10 +2488,12 @@ body.manage-page {
 
 .csp-title-block .check-row {
     min-width: 0;
+    max-width: 100%;
     font-weight: 700;
 }
 
 .csp-title-block .check-row span {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -2763,7 +2769,22 @@ body.manage-page {
     }
 
     .manage-page .manage-body {
-        padding: 10px 10px 12px;
+        padding: 10px max(12px, env(safe-area-inset-right, 0px)) 12px max(12px, env(safe-area-inset-left, 0px));
+    }
+
+    .manage-page #viewCsp .flag-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .manage-page #viewCsp .manage-header > .hero-actions {
+        flex: 0 0 auto;
+        width: auto;
+        gap: 6px;
+    }
+
+    .manage-page #viewCsp .hero-actions .md-btn {
+        min-width: 0;
+        padding: 0 10px;
     }
 
     .manage-page .manage-title {
@@ -3184,6 +3205,27 @@ body.manage-page {
 
 .manage-page .csp-card {
     padding: 10px;
+}
+
+/* Keep long site names and advanced editors inside the CSP workspace. */
+.manage-page #viewCsp,
+.manage-page #viewCsp .csp-card > *,
+.manage-page #viewCsp .field-row > *,
+.manage-page #viewCsp .flag-grid > * {
+    min-width: 0;
+}
+
+.manage-page #viewCsp .flag-grid .check-row {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.manage-page #viewCsp .advanced-panel .code-area {
+    width: calc(100% - 24px);
+}
+
+.manage-page #viewCsp .csp-json-card {
+    margin: 12px 0;
 }
 
 .manage-page .manage-form-card {
@@ -3700,7 +3742,7 @@ body.manage-page {
 
     .manage-page .manage-body {
         min-height: 0;
-        padding: 8px 12px max(8px, env(safe-area-inset-bottom, 0px));
+        padding: 8px max(12px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
     }
 
     .manage-page .md-nav-bar {
@@ -3714,8 +3756,7 @@ body.manage-page {
     }
 
     .manage-page #viewCsp .csp-json-card {
-        min-height: 0;
-        height: 100%;
+        height: auto;
         display: grid;
         grid-template-rows: auto minmax(0, 1fr);
     }
@@ -3777,7 +3818,10 @@ body.manage-page {
         min-height: 220px !important;
         resize: vertical;
     }
+}
 
+/* Large editors belong to tall desktop viewports, not wide phones. */
+@media (min-width: 900px) and (min-height: 601px) {
     .manage-page #viewCsp .csp-json-card {
         min-height: clamp(520px, calc(100vh - 330px), 820px);
     }
